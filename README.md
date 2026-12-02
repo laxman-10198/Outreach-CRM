@@ -31,6 +31,17 @@ Production: `npm run build && npm start`, and run `npm run worker` as a separate
 
 Settings → Integrations shows which of these are configured, plus the URLs to register.
 
+### Keys & Credentials
+
+The keys above (Places API key, Google OAuth client, WhatsApp webhook secrets, email webhook secret) are managed in the app under **Keys & Credentials**. They're stored AES-256-GCM encrypted, shown only masked, and take effect immediately with no restart. The `.env` variables still work as a fallback.
+
+- **Super Admin keys** apply platform-wide. Webhook secrets can only be set by the Super Admin.
+- **Per-user key access**, set by the Super Admin on Add user or the user's page:
+  - *Super Admin's keys* (default): the Super Admin's key is used, then `.env`, then the user's own key. If both have pasted a key, the Super Admin's wins. The user can send from the Super Admin's email and WhatsApp senders and their own.
+  - *Their own keys*: only the user's own keys and senders are used. A service stays unavailable until they set it up.
+- Users can add their own email senders and WhatsApp numbers. They can edit or remove only those.
+- A Gmail account stores the OAuth client that connected it, so token refresh keeps working if keys change later. Users with their own OAuth client must register the same redirect URI.
+
 ## How it works
 
 **Lead Search → CRM.** Search results are cached server-side (Redis, 2h) under a `searchId`. "Add to CRM" sends only `searchId + placeIds`, so business data always comes from Google, never from the client. Text Search only *biases* towards a circle, so results outside the chosen radius are filtered out.

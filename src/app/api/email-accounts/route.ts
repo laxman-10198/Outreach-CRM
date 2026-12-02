@@ -1,13 +1,14 @@
 import { smtpAccountSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
+import { accountFilter, annotateAccounts, assertCanManageAccount } from "@/server/lib/accounts";
 import { encryptJSON } from "@/server/lib/crypto";
 import { EmailAccount } from "@/server/models";
 import { verifySmtp, type SmtpCredentials } from "@/server/services/email.service";
 import { usedToday } from "@/server/services/quota.service";
 
-export const GET = authed({}, async () => {
-  const items = await EmailAccount.find().sort({ createdAt: 1 }).lean();
+export const GET = authed({}, async ({ user }) => {
+  const items = await annotateAccounts(await EmailAccount.find(await accountFilter(user)).sort({ createdAt: 1 }).lean(), user);
   const withUsage = await Promise.all(
     items.map(async (a) => ({ ...a, sentToday: await usedToday("email", String(a._id)).catch(() => 0) })),
   );
@@ -15,9 +16,11 @@ export const GET = authed({}, async () => {
 });
 
 /** Custom-domain email via SMTP (Google Workspace, Microsoft 365, Zoho, SES, SendGrid, Mailgun…). */
-export const POST = authed({ role: "SUPER_ADMIN", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
+export const POST = authed({ feature: "email", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
   const b = await parseBody(req, smtpAccountSchema);
   const creds: SmtpCredentials = { host: b.host, port: b.port, secure: b.secure, username: b.username, password: b.password };
+  const existing = await EmailAccount.findOne({ email: b.email.toLowerCase() }).select("createdBy").lean();
+  if (existing) assertCanManageAccount(user, existing); // someone else's sender — don't take it over
   await verifySmtp(creds);
   const account = await EmailAccount.findOneAndUpdate(
     { email: b.email.toLowerCase() },
@@ -31,8 +34,8 @@ export const POST = authed({ role: "SUPER_ADMIN", rateLimit: { limit: 10, window
         credentials: encryptJSON(creds),
         status: "CONNECTED",
         active: true,
-        createdBy: user.id,
       },
+      $setOnInsert: { createdBy: user.id },
       $unset: { lastError: 1 },
     },
     { upsert: true, new: true },

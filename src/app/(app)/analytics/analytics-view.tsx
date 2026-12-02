@@ -23,16 +23,16 @@ type Analytics = {
 
 const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "—");
 
-export function AnalyticsView() {
+/** `embedded`: shown under the dashboard, so it uses a section heading instead of a page title. */
+export function AnalyticsView({ embedded = false }: { embedded?: boolean }) {
   const [days, setDays] = useState("30");
   const { data, isLoading } = useQuery({ queryKey: ["analytics", days], queryFn: () => api.get<Analytics>(`/api/analytics?days=${days}`) });
   const [showTable, setShowTable] = useState(false);
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Analytics"
-        description="Lead growth, outreach volume and conversion."
+      <AnalyticsHeader
+        embedded={embedded}
         actions={
           <SimpleSelect
             className="w-40"
@@ -129,6 +129,19 @@ export function AnalyticsView() {
           </Panel>
         </>
       )}
+    </div>
+  );
+}
+
+function AnalyticsHeader({ embedded, actions }: { embedded: boolean; actions: React.ReactNode }) {
+  if (!embedded) return <PageHeader title="Analytics" description="Lead growth, outreach volume and conversion." actions={actions} />;
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight text-slate-900">Analytics</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">Lead growth, outreach volume and conversion.</p>
+      </div>
+      {actions}
     </div>
   );
 }

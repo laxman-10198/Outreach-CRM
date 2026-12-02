@@ -11,3 +11,4 @@ export * from "./activity";
 export * from "./follow-up";
 export * from "./search-history";
 export * from "./audit-log";
+export * from "./credential";

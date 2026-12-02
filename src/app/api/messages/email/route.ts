@@ -1,4 +1,5 @@
 import { sendEmailSchema } from "@/lib/schemas";
+import { assertCanUseAccount } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, notFound } from "@/server/lib/errors";
 import { canSee } from "@/server/lib/scope";
@@ -15,6 +16,7 @@ export const POST = authed({ feature: "email", rateLimit: { limit: 30, windowSec
   const contact = await Contact.findOne({ lead: lead._id, isPrimary: true }).lean();
   if (!(contact?.email ?? lead.email)) throw badRequest("This lead has no email address");
   if (contact?.emailOptOut) throw badRequest("This contact has unsubscribed from email");
+  await assertCanUseAccount(user, EmailAccount, b.accountId);
   const account = await EmailAccount.findById(b.accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active sender account");
   if (b.templateId) {

@@ -1,5 +1,5 @@
 import { Schema, model, models, type InferSchemaType, type Types } from "mongoose";
-import { FEATURES, ROLES } from "@/lib/constants";
+import { CREDENTIAL_MODES, FEATURES, ROLES } from "@/lib/constants";
 
 const userSchema = new Schema(
   {
@@ -9,6 +9,8 @@ const userSchema = new Schema(
     role: { type: String, enum: ROLES, default: "USER", required: true },
     /** Features this user may use. Ignored for Super Admins (they have everything). */
     features: { type: [{ type: String, enum: FEATURES }], default: [] },
+    /** SHARED: use the Super Admin's keys & sender accounts. OWN: must set up their own in Keys & Credentials. */
+    credentialMode: { type: String, enum: CREDENTIAL_MODES, default: "SHARED" },
     /** false = blocked: can't sign in, existing sessions are rejected. */
     active: { type: Boolean, default: true },
     blockedAt: Date,

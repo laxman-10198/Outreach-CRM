@@ -4,8 +4,11 @@ import { EmailAccount } from "../models";
 import { decryptJSON, encryptJSON } from "../lib/crypto";
 import { env } from "../lib/env";
 import { HttpError, ProviderError } from "../lib/errors";
+import { keyUserById, resolveCredential } from "./credential.service";
 
-export type GmailCredentials = { refreshToken: string; accessToken?: string; expiresAt?: number; scope?: string };
+export type OAuthClient = { clientId: string; clientSecret: string };
+/** `client` is the OAuth client that issued the refresh token — refreshes must use the same one. */
+export type GmailCredentials = { refreshToken: string; accessToken?: string; expiresAt?: number; scope?: string; client?: OAuthClient };
 export type SmtpCredentials = { host: string; port: number; secure: boolean; username: string; password: string };
 
 export type OutgoingEmail = {
@@ -32,11 +35,9 @@ export function gmailRedirectUri() {
   return env().GOOGLE_OAUTH_REDIRECT_URI || `${env().APP_URL}/api/email-accounts/gmail/callback`;
 }
 
-export function gmailAuthUrl(state: string) {
-  const { GOOGLE_CLIENT_ID } = env();
-  if (!GOOGLE_CLIENT_ID) throw new HttpError(503, "Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.");
+export function gmailAuthUrl(state: string, clientId: string) {
   const params = new URLSearchParams({
-    client_id: GOOGLE_CLIENT_ID,
+    client_id: clientId,
     redirect_uri: gmailRedirectUri(),
     response_type: "code",
     scope: gmailScopes().join(" "),
@@ -48,13 +49,11 @@ export function gmailAuthUrl(state: string) {
   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 }
 
-async function tokenRequest(body: Record<string, string>) {
-  const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = env();
-  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) throw new HttpError(503, "Google OAuth is not configured");
+async function tokenRequest(client: OAuthClient, body: Record<string, string>) {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET, ...body }),
+    body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...body }),
     cache: "no-store",
   });
   const json = (await res.json()) as {
@@ -72,8 +71,8 @@ async function tokenRequest(body: Record<string, string>) {
   return json;
 }
 
-export async function exchangeGmailCode(code: string) {
-  const t = await tokenRequest({ code, grant_type: "authorization_code", redirect_uri: gmailRedirectUri() });
+export async function exchangeGmailCode(code: string, client: OAuthClient) {
+  const t = await tokenRequest(client, { code, grant_type: "authorization_code", redirect_uri: gmailRedirectUri() });
   if (!t.refresh_token) throw new HttpError(400, "Google did not return a refresh token. Remove the app's access in your Google account and connect again.");
   const profile = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
     headers: { Authorization: `Bearer ${t.access_token}` },
@@ -84,14 +83,24 @@ export async function exchangeGmailCode(code: string) {
     accessToken: t.access_token,
     expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000,
     scope: t.scope,
+    client,
   };
   return { email: profile.email.toLowerCase(), name: profile.name, creds };
+}
+
+/** Accounts connected before keys moved into the app: use the key that would apply to the account's owner. */
+async function accountOAuthClient(accountId: string): Promise<OAuthClient> {
+  const a = await EmailAccount.findById(accountId).select("createdBy").lean();
+  const c = await resolveCredential("google_oauth", await keyUserById(a?.createdBy ? String(a.createdBy) : null));
+  if (!c) throw new ProviderError("Google OAuth client isn't set up — add it under Keys & Credentials", false);
+  return { clientId: c.values.clientId, clientSecret: c.values.clientSecret };
 }
 
 async function gmailAccessToken(accountId: string, creds: GmailCredentials, force = false) {
   if (!force && creds.accessToken && creds.expiresAt && creds.expiresAt - 60_000 > Date.now()) return creds.accessToken;
   try {
-    const t = await tokenRequest({ refresh_token: creds.refreshToken, grant_type: "refresh_token" });
+    const client = creds.client ?? (await accountOAuthClient(accountId));
+    const t = await tokenRequest(client, { refresh_token: creds.refreshToken, grant_type: "refresh_token" });
     const next: GmailCredentials = { ...creds, accessToken: t.access_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 };
     await EmailAccount.updateOne({ _id: accountId }, { $set: { credentials: encryptJSON(next), status: "CONNECTED" }, $unset: { lastError: 1 } });
     return next.accessToken!;

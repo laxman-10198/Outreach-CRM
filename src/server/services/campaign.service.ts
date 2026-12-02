@@ -1,3 +1,4 @@
+import { assertCanUseAccount } from "../lib/accounts";
 import { Types } from "mongoose";
 import type { CampaignCreateInput } from "@/lib/schemas";
 import type { CampaignStats } from "@/lib/types";
@@ -18,6 +19,7 @@ export async function createCampaign(input: CampaignCreateInput, user: SessionUs
   if (!template || template.channel !== input.channel) throw badRequest("Pick a template for this channel");
   if (input.channel === "WHATSAPP" && template.waStatus !== "APPROVED") throw badRequest("Only Meta-approved WhatsApp templates can be used in campaigns");
 
+  await assertCanUseAccount(user, input.channel === "EMAIL" ? EmailAccount : WhatsappAccount, input.accountId);
   const account =
     input.channel === "EMAIL"
       ? await EmailAccount.findById(input.accountId).select("_id active").lean()

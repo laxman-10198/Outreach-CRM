@@ -1,14 +1,16 @@
 import { cookies } from "next/headers";
 import { authed } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
+import { assertCanManageAccount } from "@/server/lib/accounts";
 import { encryptJSON, safeEqual, verifyToken } from "@/server/lib/crypto";
 import { env } from "@/server/lib/env";
 import { EmailAccount } from "@/server/models";
+import { resolveCredential } from "@/server/services/credential.service";
 import { exchangeGmailCode } from "@/server/services/email.service";
 
 const back = (q: string) => Response.redirect(`${env().APP_URL}/email?${q}`, 302);
 
-export const GET = authed({ role: "SUPER_ADMIN" }, async ({ req, user }) => {
+export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   const url = new URL(req.url);
   const jar = await cookies();
   const nonce = jar.get("lx_oauth")?.value;
@@ -24,12 +26,16 @@ export const GET = authed({ role: "SUPER_ADMIN" }, async ({ req, user }) => {
   if (!code) return back("gmail=missing_code");
 
   try {
-    const { email, name, creds } = await exchangeGmailCode(code);
+    const client = await resolveCredential("google_oauth", user);
+    if (!client) return back("gmail=no_client");
+    const { email, name, creds } = await exchangeGmailCode(code, { clientId: client.values.clientId, clientSecret: client.values.clientSecret });
+    const existing = await EmailAccount.findOne({ email }).select("createdBy").lean();
+    if (existing) assertCanManageAccount(user, existing); // already connected by another user
     const account = await EmailAccount.findOneAndUpdate(
       { email },
       {
-        $set: { type: "GMAIL", email, displayName: name, credentials: encryptJSON(creds), status: "CONNECTED", active: true, createdBy: user.id },
-        $setOnInsert: { dailyLimit: 400 },
+        $set: { type: "GMAIL", email, displayName: name, credentials: encryptJSON(creds), status: "CONNECTED", active: true },
+        $setOnInsert: { dailyLimit: 400, createdBy: user.id },
         $unset: { lastError: 1 },
       },
       { upsert: true, new: true },

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PLACE_CATEGORIES } from "@/lib/constants";
 import type { LocationSuggestion, PlaceResult } from "@/lib/types";
-import { env } from "../lib/env";
 import { HttpError, ProviderError } from "../lib/errors";
 import { redis } from "../lib/redis";
 import { leadScore } from "./lead-score";
@@ -33,18 +32,13 @@ const SEARCH_FIELDS = [
   "nextPageToken",
 ].join(",");
 
-function apiKey() {
-  const key = env().GOOGLE_PLACES_API_KEY;
-  if (!key) throw new HttpError(503, "Google Places API is not configured. Set GOOGLE_PLACES_API_KEY.");
-  return key;
-}
-
-async function placesFetch<T>(path: string, init: RequestInit & { fieldMask: string }): Promise<T> {
+/** The caller resolves the key (Super Admin's → .env → the user's own) via credential.service. */
+async function placesFetch<T>(key: string, path: string, init: RequestInit & { fieldMask: string }): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-Goog-Api-Key": apiKey(),
+      "X-Goog-Api-Key": key,
       "X-Goog-FieldMask": init.fieldMask,
       ...(init.headers ?? {}),
     },
@@ -126,7 +120,7 @@ function mapPlace(p: GPlace, center: { lat: number; lng: number }): PlaceResult 
   return { ...base, score: leadScore(base) };
 }
 
-export async function searchPlaces(input: {
+export async function searchPlaces(key: string, input: {
   query?: string;
   category?: string;
   center: { lat: number; lng: number };
@@ -152,7 +146,7 @@ export async function searchPlaces(input: {
   if (cat) body.includedType = cat.type;
   if (input.pageToken) body.pageToken = input.pageToken;
 
-  const data = await placesFetch<{ places?: GPlace[]; nextPageToken?: string }>("/places:searchText", {
+  const data = await placesFetch<{ places?: GPlace[]; nextPageToken?: string }>(key, "/places:searchText", {
     method: "POST",
     body: JSON.stringify(body),
     fieldMask: SEARCH_FIELDS,
@@ -185,10 +179,10 @@ export async function getCachedResults(searchId: string, placeIds: string[]): Pr
   return found;
 }
 
-export async function autocompleteLocation(input: string, sessionToken?: string): Promise<LocationSuggestion[]> {
+export async function autocompleteLocation(key: string, input: string, sessionToken?: string): Promise<LocationSuggestion[]> {
   const data = await placesFetch<{
     suggestions?: { placePrediction?: { placeId: string; structuredFormat?: { mainText?: { text: string }; secondaryText?: { text: string } }; text?: { text: string } } }[];
-  }>("/places:autocomplete", {
+  }>(key, "/places:autocomplete", {
     method: "POST",
     body: JSON.stringify({ input, sessionToken, includedPrimaryTypes: ["(regions)"] }),
     fieldMask:
@@ -204,10 +198,11 @@ export async function autocompleteLocation(input: string, sessionToken?: string)
     }));
 }
 
-export async function placeLocation(placeId: string, sessionToken?: string) {
+export async function placeLocation(key: string, placeId: string, sessionToken?: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(placeId)) throw new HttpError(400, "Invalid place id");
   const qs = sessionToken ? `?sessionToken=${encodeURIComponent(sessionToken)}` : "";
   const p = await placesFetch<{ location?: { latitude: number; longitude: number }; formattedAddress?: string; displayName?: { text: string } }>(
+    key,
     `/places/${placeId}${qs}`,
     { method: "GET", fieldMask: "location,formattedAddress,displayName" },
   );
@@ -216,14 +211,14 @@ export async function placeLocation(placeId: string, sessionToken?: string) {
 }
 
 /** Resolves a Places photo to its short-lived public URL. The API key stays on the server. */
-export async function photoUrl(name: string, maxWidth = 400): Promise<string> {
+export async function photoUrl(key: string, name: string, maxWidth = 400): Promise<string> {
   if (!/^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/.test(name)) throw new HttpError(400, "Invalid photo name");
   const cacheKey = `photo:${name}:${maxWidth}`;
   const r = redis();
   const hit = await r.get(cacheKey).catch(() => null);
   if (hit) return hit;
   const res = await fetch(`${BASE}/${name}/media?maxWidthPx=${maxWidth}&skipHttpRedirect=true`, {
-    headers: { "X-Goog-Api-Key": apiKey() },
+    headers: { "X-Goog-Api-Key": key },
     cache: "no-store",
   });
   if (!res.ok) throw new ProviderError("Photo unavailable", false, res.status);

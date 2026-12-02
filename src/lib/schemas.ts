@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FEATURES, LEAD_STATUSES, ROLES } from "./constants";
+import { CREDENTIAL_MODES, FEATURES, LEAD_STATUSES, ROLES } from "./constants";
 
 // Shared by React Hook Form (client) and route handlers (server).
 
@@ -180,6 +180,7 @@ export const userCreateSchema = z.object({
   password: z.string().min(10, "Use at least 10 characters").max(200),
   role: z.enum(ROLES),
   features: z.array(z.enum(FEATURES)).max(FEATURES.length),
+  credentialMode: z.enum(CREDENTIAL_MODES),
 });
 
 export const userUpdateSchema = z.object({
@@ -188,6 +189,7 @@ export const userUpdateSchema = z.object({
   active: z.boolean().optional(),
   name: z.string().trim().min(1).max(100).optional(),
   features: z.array(z.enum(FEATURES)).max(FEATURES.length).optional(),
+  credentialMode: z.enum(CREDENTIAL_MODES).optional(),
   /** Super Admin sets a new password for the user (signs them out everywhere). */
   password: z.string().min(10, "Use at least 10 characters").max(200).optional(),
 });

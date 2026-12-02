@@ -17,13 +17,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { OwnerTag } from "@/components/common/owner-tag";
 import { useMe } from "@/hooks/use-me";
 import { useEmailAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { smtpAccountSchema } from "@/lib/schemas";
 
 export function EmailView() {
-  const { can } = useMe();
+  const { has, me, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const params = useSearchParams();
   const router = useRouter();
@@ -36,6 +37,7 @@ export function EmailView() {
     if (!g) return;
     if (g === "connected") toast.success(`Gmail connected: ${params.get("email")}`);
     else if (g === "denied") toast.error("Google access was not granted");
+    else if (g === "no_client") toast.error("Add a Google OAuth client under Keys & Credentials before connecting Gmail.");
     else toast.error(params.get("message") ?? "Couldn't connect Gmail. Please try again.");
     qc.invalidateQueries({ queryKey: ["email-accounts"] });
     router.replace("/email");
@@ -52,7 +54,7 @@ export function EmailView() {
     onError: (e) => toast.error(e.message),
   });
 
-  const admin = can("SUPER_ADMIN");
+  const canAdd = has("email");
 
   return (
     <div className="space-y-5">
@@ -60,7 +62,7 @@ export function EmailView() {
         title="Email"
         description="Send from Gmail (OAuth 2.0) or your own domain via SMTP. Credentials are encrypted at rest."
         actions={
-          admin && (
+          canAdd && (
             <>
               {/* Full navigation on purpose: the API route redirects to Google's consent screen. */}
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
@@ -80,7 +82,7 @@ export function EmailView() {
           <div className="p-4"><Skeleton className="h-16" /></div>
         ) : !accounts.data?.length ? (
           <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-            No senders yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP.
+            {me?.credentialMode === "OWN" && !isSuperAdmin ? "You send only from senders you add. " : ""}No senders yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP.
           </div>
         ) : (
           <ul className="divide-y">
@@ -88,7 +90,10 @@ export function EmailView() {
               <li key={a._id} className="flex flex-wrap items-center gap-4 px-4 py-3">
                 <span className={`flex size-10 items-center justify-center rounded-lg ${a.type === "GMAIL" ? "bg-red-50" : "bg-sky-50 text-sky-700"}`}>{a.type === "GMAIL" ? <GoogleIcon /> : <Server className="size-5" />}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-slate-900">{a.email}</p>
+                  <p className="flex items-center gap-2 font-medium text-slate-900">
+                  {a.email}
+                  <OwnerTag shared={a.shared} mine={a.mine} superAdmin={isSuperAdmin} />
+                </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {a.type === "GMAIL" ? "Gmail API · OAuth 2.0" : "SMTP"} · {a.displayName ?? "No display name"}
                     {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
@@ -104,7 +109,7 @@ export function EmailView() {
                     <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, ((a.sentToday ?? 0) / a.dailyLimit) * 100)}%` }} />
                   </div>
                 </div>
-                {admin && (
+                {a.canManage && (
                   <div className="flex items-center gap-3">
                     <label className="flex items-center gap-2 text-sm">
                       Daily limit
@@ -218,3 +223,4 @@ function GoogleIcon() {
     </svg>
   );
 }
+

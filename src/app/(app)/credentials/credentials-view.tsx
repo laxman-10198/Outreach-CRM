@@ -1,0 +1,312 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatDistanceToNow } from "date-fns";
+import { CheckCircle2, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, ShieldCheck, Trash2, UserRound, XCircle } from "lucide-react";
+import { toast } from "sonner";
+import { Panel } from "@/components/common/card-section";
+import { Field } from "@/components/common/field";
+import { PageHeader } from "@/components/common/page-header";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useMe } from "@/hooks/use-me";
+import { useEmailAccounts, useWhatsappAccounts } from "@/hooks/use-resources";
+import { api } from "@/lib/api-client";
+import { CREDENTIAL_META, type CredentialField } from "@/lib/constants";
+import type { CredentialStatusRow } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+export function CredentialsView() {
+  const { me, isSuperAdmin, has } = useMe();
+  const { data, isLoading } = useQuery({
+    queryKey: ["credentials"],
+    queryFn: () => api.get<{ items: CredentialStatusRow[] }>("/api/credentials").then((r) => r.items),
+  });
+  const own = me?.credentialMode === "OWN";
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Keys & Credentials"
+        description={
+          isSuperAdmin
+            ? "Keys you save here are used by every user on “Super Admin's keys”. Stored encrypted; never shown again in full."
+            : "API keys and sender accounts your services run on. Stored encrypted; never shown again in full."
+        }
+      />
+
+      {me && !isSuperAdmin && <ModeBanner own={own} />}
+
+      <div className="grid gap-5 xl:grid-cols-2">
+        {isLoading
+          ? Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-56" />)
+          : data?.map((row) => <CredentialCard key={row.provider} row={row} superAdmin={isSuperAdmin} own={own} />)}
+        {!isLoading && !data?.length && (
+          <p className="text-sm text-muted-foreground">No services that need a key are enabled for your account.</p>
+        )}
+      </div>
+
+      {(has("email") || has("whatsapp")) && <SendingAccounts superAdmin={isSuperAdmin} own={own} />}
+      {isSuperAdmin && <UrlsToRegister />}
+    </div>
+  );
+}
+
+function ModeBanner({ own }: { own: boolean }) {
+  return own ? (
+    <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <UserRound className="mt-0.5 size-5 shrink-0" />
+      <p>
+        <span className="font-semibold">Your Super Admin has set you up to use your own keys.</span> Add a key below for each service you want to use. Until
+        you do, that service stays unavailable. Email and WhatsApp also need your own sender accounts.
+      </p>
+    </div>
+  ) : (
+    <div className="flex gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+      <ShieldCheck className="mt-0.5 size-5 shrink-0" />
+      <p>
+        <span className="font-semibold">You&apos;re using your Super Admin&apos;s keys.</span> If they&apos;ve set a key, it&apos;s used. A key you add here is used
+        only when they haven&apos;t set one.
+      </p>
+    </div>
+  );
+}
+
+const SOURCE_LABEL: Record<NonNullable<CredentialStatusRow["active"]>, string> = {
+  platform: "Using Super Admin's key",
+  env: "Using server .env key",
+  user: "Using your key",
+};
+
+function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; superAdmin: boolean; own: boolean }) {
+  const meta = CREDENTIAL_META[row.provider];
+  const qc = useQueryClient();
+  const scope = superAdmin ? "PLATFORM" : "USER";
+  const saved = superAdmin ? row.platform : row.mine;
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState(false);
+  const showForm = editing || !saved.set;
+
+  const done = () => qc.invalidateQueries({ queryKey: ["credentials"] });
+  const save = useMutation({
+    mutationFn: () => api.put(`/api/credentials/${row.provider}`, { scope, values }),
+    onSuccess: () => (toast.success(`${meta.label} saved`), setValues({}), setEditing(false), done()),
+    onError: (e) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.del(`/api/credentials/${row.provider}?scope=${scope}`),
+    onSuccess: () => (toast.success(`${meta.label} removed`), done()),
+    onError: (e) => toast.error(e.message),
+  });
+
+  // A user's own key is only a fallback while the Super Admin's key applies.
+  const shadowed = !superAdmin && !own && row.mine.set && (row.active === "platform" || row.active === "env");
+  const missingRequired = meta.fields.some((f) => !saved.set && !values[f.key]?.trim());
+
+  return (
+    <Panel
+      title={meta.label}
+      icon={<KeyRound className="size-4 text-teal-700" />}
+      actions={<StatusPill active={row.active} />}
+    >
+      <p className="text-sm text-muted-foreground">
+        {meta.description}
+        {meta.platformOnly && " Platform-wide setting."}
+      </p>
+
+      {superAdmin && row.env && !row.platform.set && (
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Currently read from the server&apos;s <code>.env</code> file. Save a key here to manage it from the app instead — it takes priority.
+        </p>
+      )}
+      {shadowed && (
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Your key is saved but not in use, because your Super Admin&apos;s key takes priority. It&apos;s used automatically if theirs is removed.
+        </p>
+      )}
+
+      {saved.set && !showForm && (
+        <div className="mt-4 space-y-3">
+          <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+            {meta.fields.map((f) => (
+              <div key={f.key} className="contents">
+                <dt className="text-muted-foreground">{f.label}</dt>
+                <dd className="truncate font-mono text-[13px]">{saved.hints?.[f.key] ?? "••••••"}</dd>
+              </div>
+            ))}
+          </dl>
+          {saved.updatedAt && <p className="text-xs text-muted-foreground">Updated {formatDistanceToNow(new Date(saved.updatedAt), { addSuffix: true })}</p>}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              Change key
+            </Button>
+            <Button
+              variant="ghost"
+              className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+              disabled={remove.isPending}
+              onClick={() => confirm(`Remove ${meta.label}?${superAdmin ? " Users on your keys will lose access to this service unless they have their own key." : ""}`) && remove.mutate()}
+            >
+              {remove.isPending ? <Loader2 className="animate-spin" /> : <Trash2 />} Remove
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {showForm && (
+        <form
+          className="mt-4 grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          {meta.fields.map((f) => (
+            <SecretField
+              key={f.key}
+              field={f}
+              value={values[f.key] ?? ""}
+              keepHint={saved.set ? `Leave blank to keep ${saved.hints?.[f.key] ?? "the saved value"}` : undefined}
+              onChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))}
+            />
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" disabled={save.isPending || missingRequired}>
+              {save.isPending && <Loader2 className="animate-spin" />} {superAdmin ? "Save for everyone" : "Save my key"}
+            </Button>
+            {saved.set && (
+              <Button type="button" variant="ghost" onClick={() => (setEditing(false), setValues({}))}>
+                Cancel
+              </Button>
+            )}
+            {meta.helpUrl && (
+              <a href={meta.helpUrl} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                Where do I get this? <ExternalLink className="size-3" />
+              </a>
+            )}
+          </div>
+        </form>
+      )}
+    </Panel>
+  );
+}
+
+function SecretField({ field, value, onChange, keepHint }: { field: CredentialField; value: string; onChange: (v: string) => void; keepHint?: string }) {
+  const [show, setShow] = useState(false);
+  const id = `cred-${field.key}`;
+  return (
+    <Field label={field.label} htmlFor={id} hint={keepHint}>
+      <div className="relative">
+        <Input
+          id={id}
+          type={field.secret && !show ? "password" : "text"}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={field.placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn("font-mono text-[13px]", field.secret && "pr-9")}
+        />
+        {field.secret && (
+          <button
+            type="button"
+            onClick={() => setShow((s) => !s)}
+            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground hover:text-slate-700"
+            aria-label={show ? "Hide value" : "Show value"}
+          >
+            {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+          </button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+function StatusPill({ active }: { active: CredentialStatusRow["active"] }) {
+  return active ? (
+    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
+      <CheckCircle2 className="size-3.5" /> {SOURCE_LABEL[active]}
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+      <XCircle className="size-3.5" /> Not set up
+    </span>
+  );
+}
+
+function SendingAccounts({ superAdmin, own }: { superAdmin: boolean; own: boolean }) {
+  const { has } = useMe();
+  const email = useEmailAccounts();
+  const wa = useWhatsappAccounts();
+  const rows = [
+    has("email") && { href: "/email", icon: Mail, label: "Email senders", items: email.data, tone: "bg-sky-50 text-sky-700" },
+    has("whatsapp") && { href: "/whatsapp", icon: MessageCircle, label: "WhatsApp numbers", items: wa.data, tone: "bg-green-50 text-green-700" },
+  ].filter(Boolean) as { href: string; icon: typeof Mail; label: string; items?: { shared?: boolean; mine?: boolean }[]; tone: string }[];
+
+  return (
+    <Panel title="Sender accounts" bodyClassName="p-0">
+      <p className="border-b px-4 py-2.5 text-xs text-muted-foreground">
+        {superAdmin
+          ? "Senders you add are shared with users on your keys. Users can also add their own."
+          : own
+            ? "You send only from senders you add yourself."
+            : "You can send from your Super Admin's senders and any you add yourself."}
+      </p>
+      <ul className="divide-y">
+        {rows.map((r) => {
+          const shared = r.items?.filter((a) => a.shared && !a.mine).length ?? 0;
+          const mine = r.items?.filter((a) => a.mine).length ?? 0;
+          return (
+            <li key={r.href} className="flex items-center gap-3 px-4 py-3">
+              <span className={cn("flex size-9 items-center justify-center rounded-lg", r.tone)}>
+                <r.icon className="size-4" />
+              </span>
+              <div className="flex-1">
+                <p className="text-sm font-medium text-slate-800">{r.label}</p>
+                <p className="text-xs text-muted-foreground">
+                  {r.items === undefined ? "Loading…" : superAdmin ? `${r.items.length} connected` : `${mine} yours${own ? "" : ` · ${shared} shared`}`}
+                </p>
+              </div>
+              <Link href={r.href} className="text-sm font-medium text-primary hover:underline">
+                Manage →
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
+function UrlsToRegister() {
+  const { data } = useQuery({
+    queryKey: ["integrations"],
+    queryFn: () => api.get<{ webhookUrls: { whatsapp: string; email: string; gmailRedirect: string } }>("/api/settings/integrations"),
+  });
+  if (!data) return null;
+  const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast.success("Copied"));
+  return (
+    <Panel title="URLs to register with providers">
+      <div className="grid gap-3 text-sm md:grid-cols-3">
+        {[
+          { label: "Google OAuth redirect URI", value: data.webhookUrls.gmailRedirect },
+          { label: "WhatsApp webhook (callback URL)", value: data.webhookUrls.whatsapp },
+          { label: "Email events webhook", value: data.webhookUrls.email },
+        ].map((u) => (
+          <div key={u.label} className="min-w-0">
+            <p className="mb-1 text-xs font-medium text-slate-600">{u.label}</p>
+            <div className="flex gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 text-xs">{u.value}</code>
+              <Button size="icon-sm" variant="outline" onClick={() => copy(u.value)} aria-label="Copy">
+                <Copy />
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">Users with their own Google OAuth client must add the same redirect URI to their client.</p>
+    </Panel>
+  );
+}

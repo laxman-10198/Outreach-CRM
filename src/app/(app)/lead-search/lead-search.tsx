@@ -12,6 +12,7 @@ import {
   Database,
   FileSpreadsheet,
   History,
+  KeyRound,
   LocateFixed,
   Loader2,
   Mail,
@@ -46,7 +47,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/hooks/use-me";
 import { api, downloadPost } from "@/lib/api-client";
 import { PLACE_CATEGORIES, RADIUS_OPTIONS_KM } from "@/lib/constants";
-import type { CampaignRow, PlaceResult, SearchResponse } from "@/lib/types";
+import type { CampaignRow, CredentialStatusRow, PlaceResult, SearchResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SearchMap = dynamic(() => import("@/components/search/search-map"), {
@@ -225,6 +226,8 @@ export function LeadSearch() {
         }
       />
 
+      <KeySetupNotice />
+
       {/* Search bar */}
       <form
         onSubmit={(e) => {
@@ -280,7 +283,9 @@ export function LeadSearch() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(300px,380px)_minmax(0,1fr)_380px]">
         {/* Map */}
-        <div className={cn("overflow-hidden rounded-xl border bg-card shadow-xs", fullscreen ? "fixed inset-3 z-50" : "relative h-[420px] lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)] lg:max-h-[760px]")}>
+        {/* `isolate` keeps Leaflet's layers and the z-[1000] overlay buttons inside the map, so they never draw over
+            the top bar or other content. The map stays in its place in the layout while the page scrolls. */}
+        <div className={cn("isolate overflow-hidden rounded-xl border bg-card shadow-xs", fullscreen ? "fixed inset-3 z-50" : "relative h-[420px] lg:h-[600px]")}>
           <SearchMap
             center={location}
             radiusKm={radiusKm}
@@ -531,3 +536,32 @@ function RecentCampaigns() {
   );
 }
 
+
+/** Lead Search can't run without a Google Places key — point the user at Keys & Credentials. */
+function KeySetupNotice() {
+  const { me, isSuperAdmin } = useMe();
+  const { data } = useQuery({
+    queryKey: ["credentials"],
+    queryFn: () => api.get<{ items: CredentialStatusRow[] }>("/api/credentials").then((r) => r.items),
+    staleTime: 60_000,
+  });
+  const places = data?.find((c) => c.provider === "google_places");
+  if (!places || places.active) return null;
+  const own = me?.credentialMode === "OWN";
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center">
+      <KeyRound className="size-5 shrink-0" />
+      <p className="flex-1">
+        <span className="font-semibold">Add a Google Places API key to start searching.</span>{" "}
+        {isSuperAdmin
+          ? "Your key is shared with every user on your keys."
+          : own
+            ? "Your Super Admin has set you up to use your own keys."
+            : "Your Super Admin hasn't added one yet — you can add your own meanwhile."}
+      </p>
+      <Link href="/credentials" className="inline-flex h-8 items-center rounded-lg bg-amber-600 px-3 font-medium text-white hover:bg-amber-700">
+        Set up key
+      </Link>
+    </div>
+  );
+}

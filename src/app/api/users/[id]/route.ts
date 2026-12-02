@@ -10,7 +10,7 @@ import { statsByUser } from "@/server/services/user.service";
 
 /** One user's profile and totals (their leads etc. come from the normal list APIs with ?user=<id>). */
 export const GET = authed<{ id: string }>({ role: "SUPER_ADMIN" }, async ({ params }) => {
-  const u = await User.findById(params.id).select("name email role features active blockedAt lastLoginAt createdAt").populate("createdBy", "name").lean();
+  const u = await User.findById(params.id).select("name email role features credentialMode active blockedAt lastLoginAt createdAt").populate("createdBy", "name").lean();
   if (!u) throw notFound("User not found");
   const stats = (await statsByUser([u._id])).get(String(u._id));
   return { user: { ...u, role: normalizeRole(u.role), stats } };
@@ -26,6 +26,7 @@ export const PATCH = authed<{ id: string }>({ role: "SUPER_ADMIN" }, async ({ re
   let signOut = false;
   if (b.name !== undefined) target.name = b.name;
   if (b.features !== undefined) target.features = [...new Set(b.features)]; // applies on the user's next request — no re-login needed
+  if (b.credentialMode !== undefined) target.credentialMode = b.credentialMode; // likewise immediate
   if (b.role !== undefined && b.role !== normalizeRole(target.role)) {
     target.role = b.role;
     signOut = true;

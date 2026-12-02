@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { LEAD_STATUSES, LEAD_STATUS_META } from "@/lib/constants";
 import type { Feature } from "@/lib/constants";
 import type { ActivityItem, CampaignRow } from "@/lib/types";
+import { AnalyticsView } from "../analytics/analytics-view";
 import { AdminDashboard } from "./admin-dashboard";
 
 type Dashboard = {
@@ -25,9 +26,19 @@ type Dashboard = {
 };
 
 export function DashboardView() {
-  const { isSuperAdmin, isLoading } = useMe();
+  const { isSuperAdmin, isLoading, has } = useMe();
   if (isLoading) return null;
-  return isSuperAdmin ? <AdminDashboard /> : <UserDashboard />;
+  return (
+    <div className="space-y-10">
+      {isSuperAdmin ? <AdminDashboard /> : <UserDashboard />}
+      {/* Analytics sits right under the dashboard for anyone who has the Analytics feature. */}
+      {has("analytics") && (
+        <section className="border-t pt-8">
+          <AnalyticsView embedded />
+        </section>
+      )}
+    </div>
+  );
 }
 
 function UserDashboard() {

@@ -113,11 +113,11 @@ function Integrations() {
   const { data } = useQuery({ queryKey: ["integrations"], queryFn: () => api.get<IntegrationStatus>("/api/settings/integrations") });
   if (!data) return null;
   const rows: { label: string; ok: boolean; env: string; note: string }[] = [
-    { label: "Google Places API (New)", ok: data.googlePlaces, env: "GOOGLE_PLACES_API_KEY", note: "Business search, location autocomplete, photos" },
-    { label: "Gmail OAuth 2.0", ok: data.gmailOAuth, env: "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET", note: "Connect Gmail senders" },
+    { label: "Google Places API (New)", ok: data.googlePlaces, env: "Keys & Credentials", note: "Business search, location autocomplete, photos" },
+    { label: "Gmail OAuth 2.0", ok: data.gmailOAuth, env: "Keys & Credentials", note: "Connect Gmail senders" },
     { label: "Gmail reply tracking", ok: data.gmailReplyTracking, env: "GMAIL_REPLY_TRACKING=true", note: "Needs the gmail.metadata scope" },
-    { label: "WhatsApp webhooks", ok: data.whatsappWebhook, env: "WHATSAPP_APP_SECRET / WHATSAPP_VERIFY_TOKEN", note: "Delivery, read and reply tracking" },
-    { label: "Email provider webhook", ok: data.emailWebhook, env: "EMAIL_WEBHOOK_SECRET", note: "Delivered / bounced / complaint events" },
+    { label: "WhatsApp webhooks", ok: data.whatsappWebhook, env: "Keys & Credentials", note: "Delivery, read and reply tracking" },
+    { label: "Email provider webhook", ok: data.emailWebhook, env: "Keys & Credentials", note: "Delivered / bounced / complaint events" },
     { label: "Website email discovery", ok: data.emailEnrichment, env: "ENABLE_EMAIL_ENRICHMENT", note: "Finds public contact emails on business websites" },
   ];
   const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast.success("Copied"));
@@ -135,7 +135,7 @@ function Integrations() {
             </li>
           ))}
         </ul>
-        <p className="border-t px-4 py-2 text-xs text-muted-foreground">Secrets are read from server environment variables and are never sent to the browser.</p>
+        <p className="border-t px-4 py-2 text-xs text-muted-foreground">API keys are managed under <a href="/credentials" className="font-medium text-primary hover:underline">Keys &amp; Credentials</a> (stored encrypted). Secrets are never sent to the browser.</p>
       </Panel>
       <Panel title="URLs to register">
         <div className="grid gap-3 text-sm">

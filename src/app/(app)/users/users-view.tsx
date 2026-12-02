@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AddUserDialog, EditFeaturesDialog, FeatureChips, ResetPasswordDialog, RoleBadge, UserStatusBadge, useUpdateUser } from "@/components/users/user-admin";
+import { AddUserDialog, CredentialModeBadge, EditFeaturesDialog, FeatureChips, ResetPasswordDialog, RoleBadge, UserStatusBadge, useUpdateUser } from "@/components/users/user-admin";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api-client";
 import type { UserRow } from "@/lib/types";
@@ -142,7 +142,10 @@ export function UsersView() {
                       <div className="text-xs text-muted-foreground">{u.email}</div>
                     </TableCell>
                     <TableCell>
-                      <RoleBadge role={u.role} />
+                      <div className="flex flex-col items-start gap-1">
+                        <RoleBadge role={u.role} />
+                        <CredentialModeBadge role={u.role} mode={u.credentialMode} />
+                      </div>
                     </TableCell>
                     <TableCell className="max-w-72">
                       <FeatureChips role={u.role} features={u.features} />

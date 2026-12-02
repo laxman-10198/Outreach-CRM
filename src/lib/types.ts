@@ -1,4 +1,4 @@
-import type { ActivityType, CampaignStatus, Channel, Feature, LeadStatus, MessageStatus, Role } from "./constants";
+import type { ActivityType, CampaignStatus, Channel, CredentialMode, CredentialProvider, Feature, LeadStatus, MessageStatus, Role } from "./constants";
 
 export type Paginated<T> = { items: T[]; total: number; page: number; pageSize: number };
 
@@ -138,6 +138,10 @@ export type EmailAccountRow = {
   status: "CONNECTED" | "ERROR";
   lastError?: string;
   sentToday?: number;
+  /** Added by a Super Admin (shared with users on "Super Admin's keys"). */
+  shared?: boolean;
+  mine?: boolean;
+  canManage?: boolean;
 };
 
 export type WhatsappAccountRow = {
@@ -151,6 +155,10 @@ export type WhatsappAccountRow = {
   status: "CONNECTED" | "ERROR";
   lastError?: string;
   sentToday?: number;
+  /** Added by a Super Admin (shared with users on "Super Admin's keys"). */
+  shared?: boolean;
+  mine?: boolean;
+  canManage?: boolean;
 };
 
 export type TemplateRow = {
@@ -170,7 +178,7 @@ export type TemplateRow = {
   updatedAt: string;
 };
 
-export type Me = { id: string; name: string; email: string; role: Role; features: Feature[] };
+export type Me = { id: string; name: string; email: string; role: Role; features: Feature[]; credentialMode: CredentialMode };
 
 export type UserRow = {
   _id: string;
@@ -178,9 +186,20 @@ export type UserRow = {
   email: string;
   role: Role;
   features: Feature[];
+  credentialMode?: CredentialMode;
   active: boolean;
   blockedAt?: string;
   lastLoginAt?: string;
   createdAt: string;
   stats: { leads: number; leadsThisWeek: number; campaigns: number; messagesSent: number };
+};
+
+export type CredentialStatusRow = {
+  provider: CredentialProvider;
+  platform: { set: boolean; hints?: Record<string, string>; updatedAt?: string };
+  mine: { set: boolean; hints?: Record<string, string>; updatedAt?: string };
+  /** A legacy value exists in the server's .env file. */
+  env: boolean;
+  /** Which key requests use right now, or null when the service can't be used. */
+  active: "platform" | "env" | "user" | null;
 };

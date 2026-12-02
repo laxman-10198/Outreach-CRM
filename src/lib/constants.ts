@@ -176,3 +176,65 @@ export const TEMPLATE_VARIABLES = [
   { key: "sender_email", label: "Sender email" },
   { key: "unsubscribe_url", label: "Unsubscribe link (email only)" },
 ] as const;
+
+// ─── Keys & Credentials ────────────────────────────────────────────────────
+
+/** Set per user by the Super Admin: work with the Super Admin's keys & senders, or bring their own. */
+export const CREDENTIAL_MODES = ["SHARED", "OWN"] as const;
+export type CredentialMode = (typeof CREDENTIAL_MODES)[number];
+export const CREDENTIAL_MODE_META: Record<CredentialMode, { label: string; description: string }> = {
+  SHARED: { label: "Super Admin's keys", description: "Uses the keys and sender accounts you set up. They can still add their own as a fallback." },
+  OWN: { label: "Their own keys", description: "Must add their own keys and senders under Keys & Credentials before those services work." },
+};
+
+export const CREDENTIAL_PROVIDERS = ["google_places", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
+export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number];
+
+export type CredentialField = { key: string; label: string; secret: boolean; placeholder?: string };
+
+export const CREDENTIAL_META: Record<
+  CredentialProvider,
+  {
+    label: string;
+    description: string;
+    fields: CredentialField[];
+    /** Feature that needs this key (users only see keys for features they have). */
+    feature?: Feature;
+    /** Only the Super Admin can set it — it's a single platform-wide setting (e.g. a webhook secret). */
+    platformOnly?: boolean;
+    helpUrl?: string;
+  }
+> = {
+  google_places: {
+    label: "Google Places API",
+    description: "Lead Search: business search, location autocomplete and photos.",
+    fields: [{ key: "apiKey", label: "API key", secret: true, placeholder: "AIza…" }],
+    feature: "lead_search",
+    helpUrl: "https://console.cloud.google.com/google/maps-apis/credentials",
+  },
+  google_oauth: {
+    label: "Google OAuth client (Gmail)",
+    description: "Lets you connect Gmail inboxes as email senders.",
+    fields: [
+      { key: "clientId", label: "Client ID", secret: false, placeholder: "1234…apps.googleusercontent.com" },
+      { key: "clientSecret", label: "Client secret", secret: true, placeholder: "GOCSPX-…" },
+    ],
+    feature: "email",
+    helpUrl: "https://console.cloud.google.com/apis/credentials",
+  },
+  whatsapp_webhook: {
+    label: "WhatsApp webhook",
+    description: "Verifies Meta's delivery, read and reply callbacks.",
+    fields: [
+      { key: "appSecret", label: "Meta app secret", secret: true },
+      { key: "verifyToken", label: "Verify token", secret: true, placeholder: "Any random string — paste the same in Meta" },
+    ],
+    platformOnly: true,
+  },
+  email_webhook: {
+    label: "Email events webhook",
+    description: "Signs delivered / bounced / complaint events from your email provider.",
+    fields: [{ key: "secret", label: "Signing secret", secret: true }],
+    platformOnly: true,
+  },
+};

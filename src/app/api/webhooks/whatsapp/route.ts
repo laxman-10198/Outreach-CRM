@@ -1,13 +1,14 @@
 import type { NextRequest } from "next/server";
 import { connectDB } from "@/server/lib/db";
-import { env } from "@/server/lib/env";
 import { hmacHex, safeEqual } from "@/server/lib/crypto";
+import { resolveCredential } from "@/server/services/credential.service";
 import { handleWhatsappInbound, handleWhatsappStatus } from "@/server/services/events.service";
 
 /** Meta webhook verification handshake. */
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
-  const expected = env().WHATSAPP_VERIFY_TOKEN;
+  await connectDB();
+  const expected = (await resolveCredential("whatsapp_webhook"))?.values.verifyToken;
   if (expected && p.get("hub.mode") === "subscribe" && safeEqual(p.get("hub.verify_token") ?? "", expected)) {
     return new Response(p.get("hub.challenge") ?? "", { status: 200 });
   }
@@ -29,7 +30,8 @@ type WebhookBody = {
 
 /** Delivery/read/failed statuses and inbound replies. Signature-verified with the app secret. */
 export async function POST(req: NextRequest) {
-  const secret = env().WHATSAPP_APP_SECRET;
+  await connectDB();
+  const secret = (await resolveCredential("whatsapp_webhook"))?.values.appSecret;
   const raw = await req.text();
   const sig = req.headers.get("x-hub-signature-256") ?? "";
   if (!secret || !safeEqual(sig, `sha256=${hmacHex(secret, raw)}`)) {

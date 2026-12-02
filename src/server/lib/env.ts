@@ -46,15 +46,3 @@ export function env(): Env {
 }
 
 export const isProd = () => process.env.NODE_ENV === "production";
-
-/** Which integrations are configured — exposes booleans only, never values. */
-export function integrationStatus() {
-  const e = process.env;
-  return {
-    googlePlaces: Boolean(e.GOOGLE_PLACES_API_KEY),
-    gmailOAuth: Boolean(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET),
-    whatsappWebhook: Boolean(e.WHATSAPP_APP_SECRET && e.WHATSAPP_VERIFY_TOKEN),
-    emailWebhook: Boolean(e.EMAIL_WEBHOOK_SECRET),
-    emailEnrichment: e.ENABLE_EMAIL_ENRICHMENT !== "false",
-  };
-}

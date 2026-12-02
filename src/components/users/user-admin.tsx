@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { KeyRound, Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { Field } from "@/components/common/field";
@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api-client";
-import { DEFAULT_FEATURES, FEATURES, FEATURE_META, ROLE_LABEL, ROLES, type Feature, type Role } from "@/lib/constants";
+import { CREDENTIAL_MODES, CREDENTIAL_MODE_META, DEFAULT_FEATURES, FEATURES, FEATURE_META, ROLE_LABEL, ROLES, type CredentialMode, type Feature, type Role } from "@/lib/constants";
 import { userCreateSchema, userUpdateSchema } from "@/lib/schemas";
 import { cn } from "@/lib/utils";
 
@@ -120,13 +120,56 @@ export function FeaturePicker({ value, onChange, disabled }: { value: Feature[];
   );
 }
 
+/** Whether a user works with the Super Admin's keys & senders or must bring their own. */
+export function CredentialModePicker({ value, onChange, disabled }: { value: CredentialMode; onChange: (v: CredentialMode) => void; disabled?: boolean }) {
+  return (
+    <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
+      {CREDENTIAL_MODES.map((m) => {
+        const on = value === m;
+        const Icon = m === "SHARED" ? KeyRound : UserRound;
+        return (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(m)}
+            className={cn(
+              "flex items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+              on ? "border-teal-400 bg-teal-50/70 ring-1 ring-teal-300" : "hover:bg-muted/60",
+            )}
+          >
+            <Icon className={cn("mt-0.5 size-4 shrink-0", on ? "text-teal-700" : "text-muted-foreground")} />
+            <span className="leading-tight">
+              <span className="block text-sm font-medium text-slate-800">{CREDENTIAL_MODE_META[m].label}</span>
+              <span className="block text-xs text-muted-foreground">{CREDENTIAL_MODE_META[m].description}</span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CredentialModeBadge({ role, mode }: { role: Role; mode?: CredentialMode }) {
+  if (role === "SUPER_ADMIN") return null;
+  const own = mode === "OWN";
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", own ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700")}>
+      {own ? <UserRound className="size-3" /> : <KeyRound className="size-3" />}
+      {own ? "Own keys" : "Shared keys"}
+    </span>
+  );
+}
+
 type CreateInput = z.infer<typeof userCreateSchema>;
 
 export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
   const form = useForm<CreateInput>({
     resolver: zodResolver(userCreateSchema),
-    defaultValues: { name: "", email: "", password: "", role: "USER", features: DEFAULT_FEATURES },
+    defaultValues: { name: "", email: "", password: "", role: "USER", features: DEFAULT_FEATURES, credentialMode: "SHARED" },
   });
   const save = useMutation({
     mutationFn: (v: CreateInput) => api.post("/api/users", v),
@@ -169,6 +212,11 @@ export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenCha
               <FeaturePicker value={form.watch("features")} onChange={(v) => form.setValue("features", v, { shouldDirty: true })} />
             )}
           </Field>
+          {role !== "SUPER_ADMIN" && (
+            <Field label="API keys & senders">
+              <CredentialModePicker value={form.watch("credentialMode")} onChange={(v) => form.setValue("credentialMode", v, { shouldDirty: true })} />
+            </Field>
+          )}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

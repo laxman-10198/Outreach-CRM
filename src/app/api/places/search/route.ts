@@ -2,11 +2,13 @@ import { searchSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { SearchHistory } from "@/server/models";
 import { annotateExisting } from "@/server/services/lead.service";
+import { requireCredential } from "@/server/services/credential.service";
 import { searchPlaces } from "@/server/services/places.service";
 
 export const POST = authed({ feature: "lead_search", rateLimit: { limit: 60, windowSec: 60 } }, async ({ req, user }) => {
   const input = await parseBody(req, searchSchema);
-  const { searchId, results, nextPageToken } = await searchPlaces({
+  const { apiKey } = await requireCredential("google_places", user);
+  const { searchId, results, nextPageToken } = await searchPlaces(apiKey, {
     query: input.query,
     category: input.category,
     center: { lat: input.location.lat, lng: input.location.lng },

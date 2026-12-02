@@ -9,7 +9,7 @@ import { statsByUser } from "@/server/services/user.service";
 
 /** All users with their lead/campaign/message totals. Super Admin only. */
 export const GET = authed({ role: "SUPER_ADMIN" }, async () => {
-  const users = await User.find().sort({ createdAt: 1 }).select("name email role features active blockedAt lastLoginAt createdAt").lean();
+  const users = await User.find().sort({ createdAt: 1 }).select("name email role features credentialMode active blockedAt lastLoginAt createdAt").lean();
   const stats = await statsByUser(users.map((u) => u._id));
   return {
     items: users.map((u) => ({ ...u, role: normalizeRole(u.role), stats: stats.get(String(u._id)) })),
@@ -24,6 +24,7 @@ export const POST = authed({ role: "SUPER_ADMIN", rateLimit: { limit: 20, window
     email: b.email.toLowerCase(),
     role: b.role,
     features: b.role === "SUPER_ADMIN" ? [] : [...new Set(b.features)],
+    credentialMode: b.credentialMode,
     passwordHash: await bcrypt.hash(b.password, 12),
     createdBy: user.id,
   });

@@ -1,18 +1,21 @@
 import { whatsappAccountSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
+import { accountFilter, annotateAccounts, assertCanManageAccount } from "@/server/lib/accounts";
 import { encrypt } from "@/server/lib/crypto";
 import { WhatsappAccount } from "@/server/models";
 import { usedToday } from "@/server/services/quota.service";
 import { verifyWhatsappNumber } from "@/server/services/whatsapp.service";
 
-export const GET = authed({}, async () => {
-  const items = await WhatsappAccount.find().sort({ createdAt: 1 }).lean();
+export const GET = authed({}, async ({ user }) => {
+  const items = await annotateAccounts(await WhatsappAccount.find(await accountFilter(user)).sort({ createdAt: 1 }).lean(), user);
   return { items: await Promise.all(items.map(async (a) => ({ ...a, sentToday: await usedToday("wa", String(a._id)).catch(() => 0) }))) };
 });
 
-export const POST = authed({ role: "SUPER_ADMIN", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
+export const POST = authed({ feature: "whatsapp", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
   const b = await parseBody(req, whatsappAccountSchema);
+  const existing = await WhatsappAccount.findOne({ phoneNumberId: b.phoneNumberId }).select("createdBy").lean();
+  if (existing) assertCanManageAccount(user, existing); // another user's number — don't take it over
   const info = await verifyWhatsappNumber(b.phoneNumberId, b.accessToken);
   const a = await WhatsappAccount.findOneAndUpdate(
     { phoneNumberId: b.phoneNumberId },
@@ -25,8 +28,8 @@ export const POST = authed({ role: "SUPER_ADMIN", rateLimit: { limit: 10, window
         dailyLimit: b.dailyLimit,
         status: "CONNECTED",
         active: true,
-        createdBy: user.id,
       },
+      $setOnInsert: { createdBy: user.id },
       $unset: { lastError: 1 },
     },
     { upsert: true, new: true },

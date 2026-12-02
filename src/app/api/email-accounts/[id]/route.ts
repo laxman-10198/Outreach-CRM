@@ -1,18 +1,21 @@
 import { emailAccountUpdateSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
+import { assertCanManageAccount } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
 import { conflict, notFound } from "@/server/lib/errors";
 import { Campaign, EmailAccount } from "@/server/models";
 
-export const PATCH = authed<{ id: string }>({ role: "SUPER_ADMIN" }, async ({ req, user, params }) => {
+export const PATCH = authed<{ id: string }>({}, async ({ req, user, params }) => {
   const b = await parseBody(req, emailAccountUpdateSchema);
+  assertCanManageAccount(user, await EmailAccount.findById(params.id).select("createdBy").lean());
   const a = await EmailAccount.findByIdAndUpdate(params.id, { $set: b }, { new: true }).lean();
   if (!a) throw notFound();
   await audit(req, user.id, "email_account.update", "emailAccount", params.id, b);
   return { ok: true };
 });
 
-export const DELETE = authed<{ id: string }>({ role: "SUPER_ADMIN" }, async ({ req, user, params }) => {
+export const DELETE = authed<{ id: string }>({}, async ({ req, user, params }) => {
+  assertCanManageAccount(user, await EmailAccount.findById(params.id).select("createdBy").lean());
   if (await Campaign.exists({ emailAccount: params.id, status: { $in: ["RUNNING", "SCHEDULED", "PAUSED"] } })) {
     throw conflict("This account is used by an active campaign. Stop the campaign first.");
   }

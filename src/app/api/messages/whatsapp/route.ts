@@ -1,4 +1,5 @@
 import { sendWhatsappSchema } from "@/lib/schemas";
+import { assertCanUseAccount } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, notFound } from "@/server/lib/errors";
 import { canSee } from "@/server/lib/scope";
@@ -14,6 +15,7 @@ export const POST = authed({ feature: "whatsapp", rateLimit: { limit: 30, window
   const contact = await Contact.findOne({ lead: lead._id, isPrimary: true }).lean();
   if (!(contact?.normalizedPhone ?? lead.phone)) throw badRequest("This lead has no phone number");
   if (contact?.whatsappOptOut) throw badRequest("This contact has opted out of WhatsApp");
+  await assertCanUseAccount(user, WhatsappAccount, b.accountId);
   const account = await WhatsappAccount.findById(b.accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active WhatsApp number");
   if (b.templateId) {

@@ -17,12 +17,13 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useMe } from "@/hooks/use-me";
+import { OwnerTag } from "@/components/common/owner-tag";
 import { useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { whatsappAccountSchema } from "@/lib/schemas";
 
 export function WhatsappView() {
-  const { can, has } = useMe();
+  const { has, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
   const [open, setOpen] = useState(false);
@@ -49,7 +50,7 @@ export function WhatsappView() {
         title="WhatsApp"
         description="Official WhatsApp Cloud API: approved templates, delivery and read receipts, and reply tracking."
         actions={
-          can("SUPER_ADMIN") && (
+          has("whatsapp") && (
             <Button size="lg" className="bg-green-600 hover:bg-green-600/90" onClick={() => setOpen(true)}>
               <Plus /> Add number
             </Button>
@@ -73,7 +74,8 @@ export function WhatsappView() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-slate-900">
-                    {a.name} {a.displayPhone && <span className="font-normal text-muted-foreground">· {a.displayPhone}</span>}
+                    {a.name} {a.displayPhone && <span className="font-normal text-muted-foreground">· {a.displayPhone}</span>}{" "}
+                    <OwnerTag shared={a.shared} mine={a.mine} superAdmin={isSuperAdmin} />
                   </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     Phone ID {a.phoneNumberId} · WABA {a.wabaId}
@@ -88,7 +90,7 @@ export function WhatsappView() {
                     {sync.isPending && sync.variables === a._id ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sync templates
                   </Button>
                 )}
-                {can("SUPER_ADMIN") && (
+                {a.canManage && (
                   <>
                     <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
                     <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.name}?`) && remove.mutate(a._id)}>
@@ -110,7 +112,7 @@ export function WhatsappView() {
           <span className="font-semibold">24-hour window.</span> Free-text replies are only possible within 24 hours of the customer&apos;s last message.
         </p>
         <p>
-          <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Settings → Integrations.
+          <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Keys &amp; Credentials.
         </p>
       </div>
 

@@ -1,11 +1,13 @@
 import { authed } from "@/server/lib/api";
+import { assertCanUseAccount } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
-import { Template } from "@/server/models";
+import { Template, WhatsappAccount } from "@/server/models";
 import { fetchMetaTemplates } from "@/server/services/whatsapp.service";
 import { countWhatsappParams } from "@/server/services/template.service";
 
 /** Pulls message templates (and their approval status) from Meta. */
 export const POST = authed<{ id: string }>({ feature: ["templates", "whatsapp", "campaigns"], rateLimit: { limit: 6, windowSec: 60 } }, async ({ req, user, params }) => {
+  await assertCanUseAccount(user, WhatsappAccount, params.id);
   const remote = await fetchMetaTemplates(params.id);
   let upserted = 0;
   for (const t of remote) {

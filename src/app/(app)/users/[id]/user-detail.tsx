@@ -15,7 +15,7 @@ import { ActivityTimeline } from "@/components/leads/activity-timeline";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EditFeaturesDialog, FeatureChips, ResetPasswordDialog, RoleBadge, UserStatusBadge, useUpdateUser } from "@/components/users/user-admin";
+import { CredentialModePicker, EditFeaturesDialog, FeatureChips, ResetPasswordDialog, RoleBadge, UserStatusBadge, useUpdateUser } from "@/components/users/user-admin";
 import { useMe } from "@/hooks/use-me";
 import { api, qs } from "@/lib/api-client";
 import { FEATURES, FEATURE_META, LEAD_STATUSES, LEAD_STATUS_META } from "@/lib/constants";
@@ -141,6 +141,17 @@ export function UserDetail() {
               </ul>
             )}
           </Panel>
+
+          {u.role === "USER" && (
+            <Panel title="API keys & senders">
+              <p className="mb-3 text-xs text-muted-foreground">Choose whether {u.name.split(" ")[0]} uses your keys and sender accounts, or must set up their own under Keys &amp; Credentials. Applies right away.</p>
+              <CredentialModePicker
+                value={u.credentialMode ?? "SHARED"}
+                disabled={update.isPending}
+                onChange={(v) => v !== (u.credentialMode ?? "SHARED") && update.mutate({ id: u._id, body: { credentialMode: v } })}
+              />
+            </Panel>
+          )}
 
           <Panel title="Account">
             <dl className="grid grid-cols-[7rem_1fr] gap-2 text-sm">

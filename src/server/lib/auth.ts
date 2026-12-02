@@ -1,10 +1,10 @@
 import type { NextRequest } from "next/server";
-import { FEATURES, ROLE_RANK, ROLES, type Feature, type Role } from "@/lib/constants";
+import { FEATURES, ROLE_RANK, ROLES, type CredentialMode, type Feature, type Role } from "@/lib/constants";
 import { User } from "../models";
 import { forbidden, unauthorized } from "./errors";
 import { SESSION_COOKIE, verifySession } from "./jwt";
 
-export type SessionUser = { id: string; name: string; email: string; role: Role; features: Feature[] };
+export type SessionUser = { id: string; name: string; email: string; role: Role; features: Feature[]; credentialMode: CredentialMode };
 
 /** Roles from before the two-tier model (ADMIN, MANAGER, …) are treated as plain users until `npm run seed` migrates them. */
 export const normalizeRole = (r: string | null | undefined): Role => ((ROLES as readonly string[]).includes(r ?? "") ? (r as Role) : "USER");
@@ -13,7 +13,7 @@ export const normalizeRole = (r: string | null | undefined): Role => ((ROLES as 
 export async function getSessionUser(req: NextRequest): Promise<SessionUser | null> {
   const claims = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!claims) return null;
-  const user = await User.findById(claims.sub).select("name email role features active tokenVersion").lean();
+  const user = await User.findById(claims.sub).select("name email role features credentialMode active tokenVersion").lean();
   if (!user || !user.active || user.tokenVersion !== claims.tv) return null;
   const role = normalizeRole(user.role);
   return {
@@ -22,6 +22,7 @@ export async function getSessionUser(req: NextRequest): Promise<SessionUser | nu
     email: user.email,
     role,
     features: role === "SUPER_ADMIN" ? [...FEATURES] : ((user.features ?? []) as Feature[]),
+    credentialMode: role === "SUPER_ADMIN" ? "SHARED" : ((user.credentialMode ?? "SHARED") as CredentialMode),
   };
 }
 
