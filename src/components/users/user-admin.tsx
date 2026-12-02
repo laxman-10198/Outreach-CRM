@@ -1,0 +1,259 @@
+"use client";
+
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import type { z } from "zod";
+import { Field } from "@/components/common/field";
+import { SimpleSelect } from "@/components/common/simple-select";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api-client";
+import { DEFAULT_FEATURES, FEATURES, FEATURE_META, ROLE_LABEL, ROLES, type Feature, type Role } from "@/lib/constants";
+import { userCreateSchema, userUpdateSchema } from "@/lib/schemas";
+import { cn } from "@/lib/utils";
+
+/** Refreshes every view that shows user data after a change. */
+function invalidateUsers(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ["users"] });
+  qc.invalidateQueries({ queryKey: ["user"] });
+  qc.invalidateQueries({ queryKey: ["admin-overview"] });
+}
+
+export function useUpdateUser(successMessage = "User updated") {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: z.infer<typeof userUpdateSchema> }) => api.patch(`/api/users/${id}`, body),
+    onSuccess: (_d, v) => {
+      toast.success(v.body.active === false ? "User blocked — they've been signed out" : v.body.active === true ? "User unblocked" : successMessage);
+      invalidateUsers(qc);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+}
+
+export function UserStatusBadge({ active }: { active: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
+        active ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200",
+      )}
+    >
+      <span className={cn("size-1.5 rounded-full", active ? "bg-emerald-500" : "bg-rose-500")} />
+      {active ? "Active" : "Blocked"}
+    </span>
+  );
+}
+
+export function RoleBadge({ role }: { role: Role }) {
+  return (
+    <span className={cn("inline-flex rounded-md px-2 py-0.5 text-xs font-medium", role === "SUPER_ADMIN" ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-700")}>
+      {ROLE_LABEL[role]}
+    </span>
+  );
+}
+
+/** Feature names as small chips; "All features" for Super Admins. */
+export function FeatureChips({ role, features, max = 4 }: { role: Role; features: Feature[]; max?: number }) {
+  if (role === "SUPER_ADMIN") return <span className="text-xs text-muted-foreground">All features</span>;
+  if (!features.length) return <span className="text-xs text-amber-700">No features</span>;
+  const shown = features.slice(0, max);
+  return (
+    <div className="flex flex-wrap gap-1">
+      {shown.map((f) => (
+        <span key={f} className="rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-medium text-teal-700">
+          {FEATURE_META[f].label}
+        </span>
+      ))}
+      {features.length > max && <span className="px-1 text-[11px] text-muted-foreground">+{features.length - max}</span>}
+    </div>
+  );
+}
+
+/** Checkbox grid of features. */
+export function FeaturePicker({ value, onChange, disabled }: { value: Feature[]; onChange: (v: Feature[]) => void; disabled?: boolean }) {
+  const toggle = (f: Feature, on: boolean) => onChange(on ? FEATURES.filter((x) => x === f || value.includes(x)) : value.filter((x) => x !== f));
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-muted-foreground">
+          {value.length} of {FEATURES.length} enabled
+        </span>
+        <span className="flex gap-3">
+          <button type="button" className="font-medium text-primary hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onChange([...FEATURES])}>
+            Select all
+          </button>
+          <button type="button" className="font-medium text-primary hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onChange([])}>
+            Clear
+          </button>
+        </span>
+      </div>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {FEATURES.map((f) => {
+          const on = value.includes(f);
+          return (
+            <li key={f}>
+              <label
+                className={cn(
+                  "flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
+                  on ? "border-teal-300 bg-teal-50/60" : "hover:bg-muted/60",
+                  disabled && "cursor-not-allowed opacity-60",
+                )}
+              >
+                <Checkbox className="mt-0.5" checked={on} disabled={disabled} onCheckedChange={(v) => toggle(f, Boolean(v))} />
+                <span className="leading-tight">
+                  <span className="block text-sm font-medium text-slate-800">{FEATURE_META[f].label}</span>
+                  <span className="block text-xs text-muted-foreground">{FEATURE_META[f].description}</span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+type CreateInput = z.infer<typeof userCreateSchema>;
+
+export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const form = useForm<CreateInput>({
+    resolver: zodResolver(userCreateSchema),
+    defaultValues: { name: "", email: "", password: "", role: "USER", features: DEFAULT_FEATURES },
+  });
+  const save = useMutation({
+    mutationFn: (v: CreateInput) => api.post("/api/users", v),
+    onSuccess: () => {
+      toast.success("User created");
+      invalidateUsers(qc);
+      onOpenChange(false);
+      form.reset();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const e = form.formState.errors;
+  const role = form.watch("role");
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Add user</DialogTitle>
+          <DialogDescription>They sign in with this email and password, and only see their own leads and the features you enable.</DialogDescription>
+        </DialogHeader>
+        <form id="add-user" className="grid max-h-[65vh] gap-3 overflow-y-auto pr-1" onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Name" error={e.name?.message} required>
+              <Input {...form.register("name")} />
+            </Field>
+            <Field label="Email" error={e.email?.message} required>
+              <Input type="email" autoComplete="off" {...form.register("email")} />
+            </Field>
+            <Field label="Temporary password" error={e.password?.message} hint="At least 10 characters. They can change it in Settings." required>
+              <Input type="password" autoComplete="new-password" {...form.register("password")} />
+            </Field>
+            <Field label="Role">
+              <SimpleSelect value={role} onChange={(v) => form.setValue("role", v as Role)} options={ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }))} />
+            </Field>
+          </div>
+          <Field label="Features">
+            {role === "SUPER_ADMIN" ? (
+              <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800">Super Admins can use every feature, see all users&apos; data and manage users.</p>
+            ) : (
+              <FeaturePicker value={form.watch("features")} onChange={(v) => form.setValue("features", v, { shouldDirty: true })} />
+            )}
+          </Field>
+        </form>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="submit" form="add-user" disabled={save.isPending}>
+            {save.isPending && <Loader2 className="animate-spin" />} Create user
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function EditFeaturesDialog({
+  user,
+  onOpenChange,
+}: {
+  user: { _id: string; name: string; features: Feature[] } | null;
+  onOpenChange: (o: boolean) => void;
+}) {
+  return (
+    <Dialog open={!!user} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Features for {user?.name}</DialogTitle>
+          <DialogDescription>Turned-off features disappear from their menu and are blocked on the server. Changes apply on their next click — no sign-out needed.</DialogDescription>
+        </DialogHeader>
+        {/* Keyed so the picker starts from this user's current features each time it opens. */}
+        {user && <EditFeaturesBody key={user._id} user={user} onDone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditFeaturesBody({ user, onDone }: { user: { _id: string; features: Feature[] }; onDone: () => void }) {
+  const [value, setValue] = useState<Feature[]>(user.features);
+  const update = useUpdateUser("Features updated — applies right away");
+  return (
+    <>
+      <FeaturePicker value={value} onChange={setValue} />
+      <DialogFooter>
+        <Button variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button disabled={update.isPending} onClick={() => update.mutate({ id: user._id, body: { features: value } }, { onSuccess: onDone })}>
+          {update.isPending && <Loader2 className="animate-spin" />} Save features
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+export function ResetPasswordDialog({ user, onOpenChange }: { user: { _id: string; name: string } | null; onOpenChange: (o: boolean) => void }) {
+  const [password, setPassword] = useState("");
+  const update = useUpdateUser("Password reset — they've been signed out");
+  const tooShort = password.length > 0 && password.length < 10;
+  return (
+    <Dialog
+      open={!!user}
+      onOpenChange={(o) => {
+        if (!o) setPassword("");
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Reset password for {user?.name}</DialogTitle>
+          <DialogDescription>They&apos;ll be signed out everywhere and must use the new password.</DialogDescription>
+        </DialogHeader>
+        <Field label="New password" error={tooShort ? "Use at least 10 characters" : undefined}>
+          <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={password.length < 10 || update.isPending}
+            onClick={() => user && update.mutate({ id: user._id, body: { password } }, { onSuccess: () => (setPassword(""), onOpenChange(false)) })}
+          >
+            {update.isPending && <Loader2 className="animate-spin" />} Reset password
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

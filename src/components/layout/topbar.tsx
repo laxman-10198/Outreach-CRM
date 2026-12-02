@@ -1,0 +1,133 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, ChevronDown, CircleHelp, KeyRound, LogOut, Menu, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useMe } from "@/hooks/use-me";
+import { api } from "@/lib/api-client";
+import { ROLE_LABEL } from "@/lib/constants";
+import { formatDistanceToNow } from "date-fns";
+import { LogoMark } from "./logo";
+
+type DueFollowUp = { _id: string; title: string; dueAt: string; lead?: { _id: string; name: string } };
+
+export function Topbar({ onMenu }: { onMenu: () => void }) {
+  const { me, has } = useMe();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const { data: due } = useQuery({
+    queryKey: ["followups-due-bell"],
+    queryFn: () => api.get<{ items: DueFollowUp[]; total: number }>("/api/follow-ups?range=today&pageSize=6"),
+    enabled: has("follow_ups"),
+    refetchInterval: 60_000,
+  });
+  const initials = me?.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase() ?? "··";
+
+  async function logout() {
+    await api.post("/api/auth/logout");
+    qc.clear();
+    router.replace("/login");
+  }
+
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-white/95 px-3 backdrop-blur sm:px-5">
+      <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenu} aria-label="Open menu">
+        <Menu />
+      </Button>
+      <Link href="/dashboard" className="flex items-center gap-2.5">
+        <LogoMark />
+        <div className="hidden leading-tight sm:block">
+          <div className="text-[17px] font-bold tracking-tight text-[#0f2a4a]">Laximo Tech Solutions</div>
+          <div className="text-[11px] text-slate-500">AI · Software · Cloud · Web · Mobile · Digital Marketing</div>
+        </div>
+      </Link>
+      <div className="mx-3 hidden h-9 w-px bg-slate-200 lg:block" />
+      <div className="hidden items-center gap-2.5 lg:flex">
+        <Users className="size-6 text-[#0f2a4a]" />
+        <div className="leading-tight">
+          <div className="text-[15px] font-semibold text-[#0f2a4a]">Lead Generation &amp; Outreach CRM</div>
+          <div className="text-[11px] text-slate-500">Discover Businesses · Collect Contacts · Run Campaigns · Track Results</div>
+        </div>
+      </div>
+
+      <div className="ml-auto flex items-center gap-1 sm:gap-2">
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Notifications" />}>
+            <Bell />
+            {!!due?.total && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-rose-500 ring-2 ring-white" />}
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-80 p-0">
+            <div className="border-b px-3 py-2 text-sm font-semibold">Follow-ups due today</div>
+            {due?.items.length ? (
+              <ul className="max-h-80 divide-y overflow-y-auto">
+                {due.items.map((f) => (
+                  <li key={f._id}>
+                    <Link href={f.lead ? `/leads/${f.lead._id}` : "/follow-ups"} className="block px-3 py-2 text-sm hover:bg-muted">
+                      <div className="font-medium text-slate-800">{f.title}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {f.lead?.name} · {formatDistanceToNow(new Date(f.dueAt), { addSuffix: true })}
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">You&apos;re all caught up.</p>
+            )}
+            <Link href="/follow-ups" className="block border-t px-3 py-2 text-center text-sm font-medium text-primary hover:bg-muted">
+              View all follow-ups
+            </Link>
+          </PopoverContent>
+        </Popover>
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="icon" aria-label="Help" />}>
+            <CircleHelp />
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-72 text-sm">
+            <p className="mb-2 font-semibold">Quick start</p>
+            <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
+              <li>Connect a sender in Email or WhatsApp.</li>
+              <li>Search businesses in Lead Search.</li>
+              <li>Select results and add them to the CRM.</li>
+              <li>Create a campaign and track replies.</li>
+            </ol>
+          </PopoverContent>
+        </Popover>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<button className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-muted" />}>
+            <span className="flex size-10 items-center justify-center rounded-full bg-[#0f4c5c] text-sm font-semibold text-white">{initials}</span>
+            <span className="hidden text-left leading-tight md:block">
+              <span className="block text-sm font-semibold text-slate-800">{me?.name ?? "…"}</span>
+              <span className="block text-xs text-slate-500">{me ? ROLE_LABEL[me.role] : ""}</span>
+            </span>
+            <ChevronDown className="hidden size-4 text-slate-500 md:block" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{me?.email}</DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => router.push("/settings")}>
+              <KeyRound /> Account &amp; security
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={logout} variant="destructive">
+              <LogOut /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </header>
+  );
+}

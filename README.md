@@ -1,36 +1,84 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Lead Generation & Outreach CRM
 
-## Getting Started
+Map-based business discovery (Google Places API New), duplicate-safe lead management, and compliant Email (Gmail API / SMTP) and WhatsApp Cloud API outreach. Campaigns run in a Redis + BullMQ background worker, and every touchpoint is logged on the lead's timeline.
 
-First, run the development server:
+**Stack:** Next.js 16 (App Router, Cache Components) · TypeScript · Tailwind v4 · shadcn/ui (Base UI) · React Hook Form + Zod · TanStack Query + Table · MongoDB/Mongoose · Redis/BullMQ · ExcelJS · Leaflet
+
+## Quick start
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local        # fill in secrets (see below)
+docker compose up -d              # MongoDB + Redis
+npm install
+npm run seed                      # creates the Super Admin + a starter template (and migrates old data)
+npm run dev                       # web app on http://localhost:3000
+npm run worker:dev                # background worker (separate terminal), required for sending
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Generate secrets with `openssl rand -base64 48` (JWT_SECRET) and `openssl rand -base64 32` (ENCRYPTION_KEY).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Production: `npm run build && npm start`, and run `npm run worker` as a separate long-lived process (systemd, PM2, a container, etc.). Serve the app behind HTTPS only.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Integrations
 
-## Learn More
+| Integration | Setup |
+|---|---|
+| **Google Places API (New)** | Enable "Places API (New)" in Google Cloud, create a server key restricted to that API, and set `GOOGLE_PLACES_API_KEY`. The key never reaches the browser: search, autocomplete and photos are all proxied. |
+| **Gmail (OAuth 2.0)** | Create an OAuth client (Web). Authorized redirect URI: `${APP_URL}/api/email-accounts/gmail/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Scope: `gmail.send`. Optional reply detection (`GMAIL_REPLY_TRACKING=true`) adds `gmail.metadata`, a restricted scope that requires Google verification. |
+| **Custom domain email** | Email → "Custom domain (SMTP)". Works with Workspace, Microsoft 365, Zoho, SES, SendGrid and Mailgun. The connection is tested before saving. |
+| **WhatsApp Cloud API** | WhatsApp → "Add number" (phone number ID, WABA ID, permanent system-user token). In your Meta app, set the webhook URL to `${APP_URL}/api/webhooks/whatsapp` with `WHATSAPP_VERIFY_TOKEN`, subscribe to `messages`, and set `WHATSAPP_APP_SECRET` (used to verify signatures). Then "Sync templates". |
+| **Email delivery events** *(optional)* | `POST /api/webhooks/email` takes normalised `delivered/bounced/complained/opened/replied` events, signed with `X-Signature: sha256=HMAC(body, EMAIL_WEBHOOK_SECRET)`. |
 
-To learn more about Next.js, take a look at the following resources:
+Settings → Integrations shows which of these are configured, plus the URLs to register.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## How it works
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**Lead Search → CRM.** Search results are cached server-side (Redis, 2h) under a `searchId`. "Add to CRM" sends only `searchId + placeIds`, so business data always comes from Google, never from the client. Text Search only *biases* towards a circle, so results outside the chosen radius are filtered out.
 
-## Deploy on Vercel
+**De-duplication.** Each business is keyed by `googlePlaceId`, `normalizedPhone` (E.164), `normalizedEmail` and `websiteDomain`, each with a partial unique index. Imports drop duplicates within the batch first, then merge into any existing record matching any key. Missing fields are filled in and Google data is refreshed. Shared domains such as facebook.com and linktr.ee are never used as keys. Each business has exactly one lead (unique `lead.business`).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Campaign engine.** One BullMQ "tick" job per campaign sends the next message (or batch), then schedules the next tick `intervalSeconds` later. Ticks carry a job id that must match `campaign.nextJobId`, which makes pause, resume and stop race-free. Before each send, the engine re-checks do-not-contact status, email unsubscribes and WhatsApp opt-outs. Per-account daily caps stay within provider limits: when a cap is hit, the campaign waits until the next UTC day. Transient provider errors are retried up to 3 times, and "Retry failed" re-queues failures. A maintenance job recovers messages left in progress by a crashed worker.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Compliance built in.** Every email gets an unsubscribe link plus `List-Unsubscribe` and one-click (RFC 8058) headers. WhatsApp campaigns require Meta-approved templates, free text is only allowed inside the 24-hour window, and replying "STOP" opts the contact out. Intervals are for pacing, not for getting around provider limits.
+
+**Tracking honesty.** WhatsApp sent/delivered/read/failed and replies come from webhooks. Email "sent" means the provider accepted the message. "Delivered" needs the email webhook. Opens use a pixel and are approximate.
+
+## Security
+
+- JWT (HS256) in an httpOnly, SameSite=Lax, Secure cookie. Every API handler re-checks the user in the DB, so disabled users and revoked sessions (`tokenVersion`) are rejected.
+- Two roles: **Super Admin → User**. The Super Admin adds users, blocks/unblocks them, and switches features
+  (Lead Search, Leads, Campaigns, Email, WhatsApp, Templates, Follow-ups, Activity, Analytics) on or off per user.
+  Features are enforced per route on the server and hidden in the UI; changes apply on the user's next request.
+- Data isolation: each user only sees the leads they added (and the follow-ups, activity, messages and campaigns for them).
+  The Super Admin sees everyone's data, a team dashboard (users, active/blocked, leads) and a page per user.
+  Businesses are shared de-dup records, so two users can each have their own lead for the same business.
+- Upgrading from the old 5-role model: run `npm run seed` once — it maps old roles to Users with matching features,
+  assigns owners to existing leads/activity/messages, and swaps the one-lead-per-business index for one-per-user.
+- `proxy.ts` blocks unauthenticated requests and cross-origin mutations (CSRF).
+- Provider credentials are encrypted with AES-256-GCM (`ENCRYPTION_KEY`) and never returned by the API.
+- Zod validation on every input. Redis rate limits on login, search, sends and exports.
+- Audit log for logins, exports, sender changes, campaign actions and user management.
+- Webhooks are HMAC-verified. Tracking and unsubscribe links are signed.
+- Website email discovery is SSRF-guarded (public IPs only, size and time limits).
+- CSV/XLSX exports are protected against formula injection. Security headers (HSTS, frame-deny, nosniff) are set.
+
+## Project layout
+
+```
+src/
+  app/(app)/…          pages (dashboard, lead-search, leads, campaigns, email, whatsapp, …)
+  app/api/…            route handlers
+  components/          UI (layout, search, leads, campaigns, charts, common, ui = shadcn)
+  lib/                 shared constants, Zod schemas, types, API client
+  server/lib/          env, db, redis, auth/JWT, crypto, rate limit, audit, API wrapper
+  server/models/       Mongoose models (one per collection)
+  server/services/     places, leads/dedupe, email, whatsapp, campaigns, sender, export, events
+  server/queue/        BullMQ queues
+  worker/index.ts      background worker entrypoint
+  proxy.ts             auth/CSRF gate
+scripts/seed.ts
+```
+
+## Scripts
+
+`dev` · `build` · `start` · `worker` · `worker:dev` · `seed` · `lint` · `typecheck`

@@ -1,0 +1,43 @@
+import { cookies } from "next/headers";
+import { authed } from "@/server/lib/api";
+import { audit } from "@/server/lib/audit";
+import { encryptJSON, safeEqual, verifyToken } from "@/server/lib/crypto";
+import { env } from "@/server/lib/env";
+import { EmailAccount } from "@/server/models";
+import { exchangeGmailCode } from "@/server/services/email.service";
+
+const back = (q: string) => Response.redirect(`${env().APP_URL}/email?${q}`, 302);
+
+export const GET = authed({ role: "SUPER_ADMIN" }, async ({ req, user }) => {
+  const url = new URL(req.url);
+  const jar = await cookies();
+  const nonce = jar.get("lx_oauth")?.value;
+  jar.delete({ name: "lx_oauth", path: "/api/email-accounts/gmail" });
+
+  if (url.searchParams.get("error")) return back(`gmail=denied`);
+  const raw = verifyToken(url.searchParams.get("state") ?? "", "gmail-oauth");
+  const state = raw ? (JSON.parse(raw) as { u: string; n: string; exp: number }) : null;
+  if (!state || !nonce || !safeEqual(state.n, nonce) || state.u !== user.id || state.exp < Date.now()) {
+    return back("gmail=invalid_state");
+  }
+  const code = url.searchParams.get("code");
+  if (!code) return back("gmail=missing_code");
+
+  try {
+    const { email, name, creds } = await exchangeGmailCode(code);
+    const account = await EmailAccount.findOneAndUpdate(
+      { email },
+      {
+        $set: { type: "GMAIL", email, displayName: name, credentials: encryptJSON(creds), status: "CONNECTED", active: true, createdBy: user.id },
+        $setOnInsert: { dailyLimit: 400 },
+        $unset: { lastError: 1 },
+      },
+      { upsert: true, new: true },
+    ).lean();
+    await audit(req, user.id, "email_account.gmail_connected", "emailAccount", String(account._id), { email });
+    return back(`gmail=connected&email=${encodeURIComponent(email)}`);
+  } catch (e) {
+    console.error("[gmail-oauth]", e);
+    return back(`gmail=error&message=${encodeURIComponent((e as Error).message.slice(0, 200))}`);
+  }
+});

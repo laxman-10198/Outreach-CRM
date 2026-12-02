@@ -1,0 +1,186 @@
+import type { ActivityType, CampaignStatus, Channel, Feature, LeadStatus, MessageStatus, Role } from "./constants";
+
+export type Paginated<T> = { items: T[]; total: number; page: number; pageSize: number };
+
+export type PlaceResult = {
+  placeId: string;
+  name: string;
+  category?: string;
+  primaryType?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  countryCode?: string;
+  postalCode?: string;
+  lat?: number;
+  lng?: number;
+  phone?: string;
+  internationalPhone?: string;
+  website?: string;
+  email?: string;
+  rating?: number;
+  reviewCount?: number;
+  priceLevel?: string;
+  googleMapsUrl?: string;
+  photoName?: string;
+  businessStatus?: string;
+  serviceOptions?: { dineIn?: boolean; takeout?: boolean; delivery?: boolean; curbsidePickup?: boolean };
+  distanceKm?: number;
+  score: number;
+  /** Set when this business already exists in the CRM. */
+  existingLeadId?: string | null;
+};
+
+export type SearchResponse = {
+  searchId: string;
+  results: PlaceResult[];
+  nextPageToken?: string;
+  center: { lat: number; lng: number };
+};
+
+export type LocationSuggestion = { placeId: string; main: string; secondary?: string };
+
+export type LeadRow = {
+  _id: string;
+  name: string;
+  category?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  rating?: number;
+  reviewCount?: number;
+  status: LeadStatus;
+  score: number;
+  tags?: string[];
+  lastContactedAt?: string;
+  createdAt: string;
+  owner?: { _id: string; name: string } | null;
+};
+
+export type ActivityItem = {
+  _id: string;
+  type: ActivityType;
+  title: string;
+  description?: string;
+  channel?: Channel;
+  createdAt: string;
+  user?: { _id: string; name: string } | null;
+  lead?: { _id: string; name: string } | null;
+};
+
+export type CampaignStats = {
+  total: number;
+  sent: number;
+  pending: number;
+  delivered: number;
+  read: number;
+  opened: number;
+  failed: number;
+  skipped: number;
+  cancelled: number;
+  replies: number;
+  converted: number;
+};
+
+export type CampaignRow = {
+  _id: string;
+  name: string;
+  channel: Channel;
+  status: CampaignStatus;
+  sendingMode: "SEQUENTIAL" | "BATCH";
+  intervalSeconds: number;
+  batchSize: number;
+  startAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  nextRunAt?: string;
+  throttledUntil?: string;
+  lastError?: string;
+  totalRecipients: number;
+  createdAt: string;
+  template?: { _id: string; name: string } | null;
+  emailAccount?: { _id: string; email: string } | null;
+  whatsappAccount?: { _id: string; name: string; displayPhone?: string } | null;
+  stats: CampaignStats;
+};
+
+export type MessageRow = {
+  _id: string;
+  channel: Channel;
+  kind: "CAMPAIGN" | "DIRECT";
+  status: MessageStatus;
+  to?: string;
+  subject?: string;
+  error?: string;
+  attempts: number;
+  sentAt?: string;
+  deliveredAt?: string;
+  readAt?: string;
+  openedAt?: string;
+  repliedAt?: string;
+  scheduledAt?: string;
+  createdAt: string;
+  lead?: { _id: string; name: string } | null;
+  campaign?: { _id: string; name: string } | null;
+};
+
+export type EmailAccountRow = {
+  _id: string;
+  type: "GMAIL" | "SMTP";
+  email: string;
+  displayName?: string;
+  dailyLimit: number;
+  active: boolean;
+  status: "CONNECTED" | "ERROR";
+  lastError?: string;
+  sentToday?: number;
+};
+
+export type WhatsappAccountRow = {
+  _id: string;
+  name: string;
+  phoneNumberId: string;
+  wabaId: string;
+  displayPhone?: string;
+  dailyLimit: number;
+  active: boolean;
+  status: "CONNECTED" | "ERROR";
+  lastError?: string;
+  sentToday?: number;
+};
+
+export type TemplateRow = {
+  _id: string;
+  name: string;
+  channel: Channel;
+  category?: string;
+  subject?: string;
+  html?: string;
+  text?: string;
+  waName?: string;
+  waLanguage?: string;
+  waStatus?: string;
+  waCategory?: string;
+  bodyParams?: string[];
+  waBodyText?: string;
+  updatedAt: string;
+};
+
+export type Me = { id: string; name: string; email: string; role: Role; features: Feature[] };
+
+export type UserRow = {
+  _id: string;
+  name: string;
+  email: string;
+  role: Role;
+  features: Feature[];
+  active: boolean;
+  blockedAt?: string;
+  lastLoginAt?: string;
+  createdAt: string;
+  stats: { leads: number; leadsThisWeek: number; campaigns: number; messagesSent: number };
+};

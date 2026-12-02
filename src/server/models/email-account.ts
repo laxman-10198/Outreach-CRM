@@ -1,0 +1,23 @@
+import { Schema, model, models, type InferSchemaType, type Types } from "mongoose";
+
+const emailAccountSchema = new Schema(
+  {
+    type: { type: String, enum: ["GMAIL", "SMTP"], required: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    displayName: String,
+    replyTo: String,
+    /** AES-256-GCM encrypted JSON: OAuth tokens (GMAIL) or host/port/user/pass (SMTP). Never returned by the API. */
+    credentials: { type: String, required: true, select: false },
+    /** Your own cap, kept at or below the provider's sending limit. */
+    dailyLimit: { type: Number, default: 400 },
+    active: { type: Boolean, default: true },
+    status: { type: String, enum: ["CONNECTED", "ERROR"], default: "CONNECTED" },
+    lastError: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true },
+);
+
+export type EmailAccountDoc = InferSchemaType<typeof emailAccountSchema> & { _id: Types.ObjectId };
+const make = () => model("EmailAccount", emailAccountSchema, "emailAccounts");
+export const EmailAccount = (models.EmailAccount as ReturnType<typeof make>) || make();

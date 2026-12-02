@@ -1,0 +1,200 @@
+import { z } from "zod";
+import { FEATURES, LEAD_STATUSES, ROLES } from "./constants";
+
+// Shared by React Hook Form (client) and route handlers (server).
+
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, "Invalid id");
+const optionalText = (max = 500) => z.string().trim().max(max).optional().or(z.literal("").transform(() => undefined));
+
+export const loginSchema = z.object({
+  email: z.email("Enter a valid email"),
+  password: z.string().min(1, "Password is required"),
+});
+
+export const searchSchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  category: z.string().max(60).optional(),
+  location: z.object({ label: z.string().max(300), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+  radiusKm: z.number().min(0.5).max(50),
+  pageToken: z.string().max(2000).optional(),
+  searchId: z.uuid().optional(),
+});
+export type SearchInput = z.infer<typeof searchSchema>;
+
+export const importPlacesSchema = z.object({
+  searchId: z.uuid(),
+  placeIds: z.array(z.string().min(1).max(300)).min(1).max(500),
+});
+
+export const leadFilterSchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  status: z.enum(LEAD_STATUSES).optional(),
+  category: z.string().max(100).optional(),
+  city: z.string().max(100).optional(),
+  hasEmail: z.stringbool().optional(),
+  hasPhone: z.stringbool().optional(),
+});
+export type LeadFilter = z.infer<typeof leadFilterSchema>;
+
+export const leadListQuerySchema = leadFilterSchema.extend({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  sort: z.enum(["createdAt", "name", "score", "rating", "lastContactedAt"]).default("createdAt"),
+  dir: z.enum(["asc", "desc"]).default("desc"),
+});
+
+export const leadCreateSchema = z.object({
+  name: z.string().trim().min(1, "Business name is required").max(200),
+  category: optionalText(100),
+  address: optionalText(300),
+  city: optionalText(100),
+  state: optionalText(100),
+  country: optionalText(100),
+  phone: optionalText(40),
+  email: z.email("Enter a valid email").optional().or(z.literal("").transform(() => undefined)),
+  website: optionalText(300),
+});
+
+export const leadUpdateSchema = z.object({
+  status: z.enum(LEAD_STATUSES).optional(),
+  notes: z.string().max(5000).optional(),
+  tags: z.array(z.string().trim().max(40)).max(20).optional(),
+  email: z.email().optional().or(z.literal("")),
+  phone: z.string().max(40).optional(),
+  website: z.string().max(300).optional(),
+});
+
+export const bulkLeadSchema = z.object({
+  ids: z.array(objectId).min(1).max(5000),
+  action: z.enum(["status", "delete"]),
+  status: z.enum(LEAD_STATUSES).optional(),
+});
+
+export const exportSchema = z.object({
+  format: z.enum(["xlsx", "csv"]).default("xlsx"),
+  scope: z.enum(["all", "selected", "filtered"]),
+  ids: z.array(objectId).max(50000).optional(),
+  filter: leadFilterSchema.partial().optional(),
+});
+
+export const searchExportSchema = z.object({
+  searchId: z.uuid(),
+  placeIds: z.array(z.string()).min(1).max(500),
+  format: z.enum(["xlsx", "csv"]).default("xlsx"),
+});
+
+export const recipientsSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("leads"), leadIds: z.array(objectId).min(1).max(10000) }),
+  z.object({ type: z.literal("filter"), filter: leadFilterSchema.partial() }),
+]);
+
+export const campaignCreateSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name is required").max(120),
+    channel: z.enum(["EMAIL", "WHATSAPP"]),
+    accountId: objectId,
+    templateId: objectId,
+    sendingMode: z.enum(["SEQUENTIAL", "BATCH"]).default("SEQUENTIAL"),
+    intervalSeconds: z.coerce.number().int().min(5, "Minimum interval is 5 seconds").max(86400),
+    batchSize: z.coerce.number().int().min(1).max(50).default(1),
+    startMode: z.enum(["now", "scheduled", "draft"]).default("now"),
+    startAt: z.coerce.date().optional(),
+    recipients: recipientsSchema,
+  })
+  .refine((v) => v.startMode !== "scheduled" || (v.startAt && v.startAt.getTime() > Date.now() - 60_000), {
+    message: "Pick a start time in the future",
+    path: ["startAt"],
+  });
+export type CampaignCreateInput = z.infer<typeof campaignCreateSchema>;
+
+export const smtpAccountSchema = z.object({
+  email: z.email("Enter a valid email"),
+  displayName: optionalText(100),
+  replyTo: z.email().optional().or(z.literal("").transform(() => undefined)),
+  host: z.string().trim().min(1, "SMTP host is required").max(200),
+  port: z.coerce.number().int().min(1).max(65535),
+  secure: z.boolean().default(true),
+  username: z.string().trim().min(1, "Username is required").max(200),
+  password: z.string().min(1, "Password is required").max(500),
+  dailyLimit: z.coerce.number().int().min(1).max(100000).default(500),
+});
+
+export const emailAccountUpdateSchema = z.object({
+  displayName: z.string().max(100).optional(),
+  replyTo: z.string().max(200).optional(),
+  dailyLimit: z.coerce.number().int().min(1).max(100000).optional(),
+  active: z.boolean().optional(),
+});
+
+export const whatsappAccountSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(100),
+  phoneNumberId: z.string().trim().regex(/^\d+$/, "Phone number ID is numeric"),
+  wabaId: z.string().trim().regex(/^\d+$/, "WhatsApp Business Account ID is numeric"),
+  displayPhone: optionalText(40),
+  accessToken: z.string().trim().min(20, "Paste the permanent system-user access token"),
+  dailyLimit: z.coerce.number().int().min(1).max(100000).default(250),
+});
+
+export const emailTemplateSchema = z.object({
+  name: z.string().trim().min(2, "Name is required").max(120),
+  category: optionalText(60),
+  subject: z.string().trim().min(1, "Subject is required").max(300),
+  html: z.string().min(1, "Body is required").max(200_000),
+});
+
+export const whatsappTemplateMappingSchema = z.object({
+  bodyParams: z.array(z.string().max(200)).max(20),
+});
+
+export const sendEmailSchema = z
+  .object({
+    leadId: objectId,
+    accountId: objectId,
+    templateId: objectId.optional(),
+    subject: z.string().max(300).optional(),
+    html: z.string().max(200_000).optional(),
+    scheduledAt: z.coerce.date().optional(),
+  })
+  .refine((v) => v.templateId || (v.subject && v.html), { message: "Choose a template or write a subject and message", path: ["html"] });
+
+export const sendWhatsappSchema = z
+  .object({
+    leadId: objectId,
+    accountId: objectId,
+    templateId: objectId.optional(),
+    text: z.string().max(4096).optional(),
+    scheduledAt: z.coerce.date().optional(),
+  })
+  .refine((v) => v.templateId || v.text, { message: "Choose an approved template or write a message", path: ["text"] });
+
+export const followUpSchema = z.object({
+  leadId: objectId,
+  title: z.string().trim().min(1, "Title is required").max(200),
+  notes: optionalText(2000),
+  dueAt: z.coerce.date(),
+});
+
+export const userCreateSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(100),
+  email: z.email("Enter a valid email"),
+  password: z.string().min(10, "Use at least 10 characters").max(200),
+  role: z.enum(ROLES),
+  features: z.array(z.enum(FEATURES)).max(FEATURES.length),
+});
+
+export const userUpdateSchema = z.object({
+  role: z.enum(ROLES).optional(),
+  /** false = block, true = unblock */
+  active: z.boolean().optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  features: z.array(z.enum(FEATURES)).max(FEATURES.length).optional(),
+  /** Super Admin sets a new password for the user (signs them out everywhere). */
+  password: z.string().min(10, "Use at least 10 characters").max(200).optional(),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Enter your current password"),
+  newPassword: z.string().min(10, "Use at least 10 characters").max(200),
+});
+
+export const saveSearchSchema = z.object({ name: z.string().trim().min(1).max(100) });
