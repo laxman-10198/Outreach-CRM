@@ -6,7 +6,7 @@ import { SESSION_COOKIE, verifySession } from "@/server/lib/jwt";
  * mutations before they reach a route. Route handlers still verify the session
  * and role themselves (see server/lib/api.ts) — this is not the only check.
  */
-const PUBLIC_PAGES = ["/login", "/unsubscribed"];
+const PUBLIC_PAGES = ["/", "/login", "/unsubscribed"];
 const PUBLIC_API = ["/api/auth/login", "/api/webhooks/", "/api/track/", "/api/unsubscribe/", "/api/health"];
 
 export async function proxy(req: NextRequest) {

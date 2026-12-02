@@ -1,38 +1,81 @@
 import { Suspense } from "react";
+import Link from "next/link";
+import { ArrowLeft, BarChart3, Mail, MapPin, MessageCircle, Users } from "lucide-react";
 import { LogoMark } from "@/components/layout/logo";
 import { LoginForm } from "./login-form";
 
 export const metadata = { title: "Sign in" };
 
+const POINTS = [
+  { icon: MapPin, text: "Map-based business search" },
+  { icon: Users, text: "Duplicate-safe lead management" },
+  { icon: Mail, text: "Email campaigns with tracking" },
+  { icon: MessageCircle, text: "WhatsApp Cloud API outreach" },
+  { icon: BarChart3, text: "Reports & activity tracking" },
+];
+
 export default function LoginPage() {
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between overflow-hidden bg-sidebar p-10 text-white lg:flex">
-        <div className="flex items-center gap-3">
-          <LogoMark className="size-10" />
-          <div>
-            <div className="text-lg font-bold">Laximo Tech Solutions</div>
-            <div className="text-xs text-white/60">Lead Generation &amp; Outreach CRM</div>
-          </div>
+    <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
+      {/* Brand panel — same look as the home page banner */}
+      <div className="relative hidden flex-col justify-between overflow-hidden p-10 text-white lg:flex xl:p-14">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_80%_20%,rgba(45,212,191,0.3),transparent_55%),radial-gradient(ellipse_at_0%_100%,rgba(14,165,233,0.25),transparent_50%),linear-gradient(120deg,#082544_0%,#0b3a62_45%,#0d5f7a_100%)]" />
+        <Link href="/" className="relative flex w-fit items-center gap-3">
+          <span className="rounded-xl bg-white p-1.5">
+            <LogoMark className="size-9" />
+          </span>
+          <span className="leading-tight">
+            <span className="block text-lg font-bold">Laximo Tech Solutions</span>
+            <span className="block text-xs text-white/70">AI • Software • Cloud • Web • Mobile • Digital Marketing</span>
+          </span>
+        </Link>
+
+        <div className="relative max-w-2xl">
+          <h2 className="text-xl font-bold">
+            Laximo Lead Generation <span className="ml-1 rounded-md bg-cyan-400 px-1.5 py-0.5 text-[#0a2c4e]">CRM</span>
+          </h2>
+          <h1 className="mt-5 text-3xl leading-tight font-extrabold tracking-tight xl:text-4xl">
+            <span className="xl:whitespace-nowrap">Find Businesses. Collect Leads.</span>
+            <span className="block text-cyan-300">Grow Your Business.</span>
+          </h1>
+          <ul className="mt-8 grid gap-3">
+            {POINTS.map((p) => (
+              <li key={p.text} className="flex items-center gap-3 text-white/90">
+                <span className="flex size-9 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/20">
+                  <p.icon className="size-4 text-cyan-200" />
+                </span>
+                {p.text}
+              </li>
+            ))}
+          </ul>
         </div>
-        <div className="max-w-md">
-          <h1 className="text-3xl font-semibold leading-tight">Discover businesses. Collect contacts. Run campaigns that respect your recipients.</h1>
-          <p className="mt-4 text-white/70">Map-based lead search, duplicate-safe imports, Gmail &amp; WhatsApp Cloud API outreach with full activity tracking.</p>
-        </div>
-        <p className="text-xs text-white/50">© {/* static year keeps the page prerenderable */}Laximo Tech Solutions</p>
-        <div className="pointer-events-none absolute -right-32 -bottom-32 size-96 rounded-full bg-teal-400/20 blur-3xl" />
+
+        <p className="relative text-xs text-white/60">© Laximo Tech Solutions · info@laximotechsolutions.com</p>
       </div>
-      <div className="flex items-center justify-center p-6">
-        <div className="w-full max-w-sm">
-          <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <LogoMark />
-            <span className="font-bold text-[#0f2a4a]">Laximo CRM</span>
+
+      {/* Form */}
+      <div className="flex flex-col p-6 sm:p-10">
+        <Link href="/" className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-teal-700">
+          <ArrowLeft className="size-4" /> Back to home
+        </Link>
+        <div className="flex flex-1 items-center justify-center">
+          <div className="w-full max-w-sm">
+            <Link href="/" className="mb-8 flex items-center gap-3 lg:hidden">
+              <LogoMark />
+              <span className="font-bold text-[#0f2a4a]">Laximo Lead Generation CRM</span>
+            </Link>
+            <h2 className="text-3xl font-bold tracking-tight text-[#0f2a4a]">Welcome back</h2>
+            <p className="mt-1 mb-7 text-sm text-muted-foreground">Sign in with the account your Super Admin created for you.</p>
+            <Suspense>
+              <LoginForm />
+            </Suspense>
+            <p className="mt-6 text-center text-xs text-muted-foreground">
+              Need an account? Contact{" "}
+              <a href="mailto:info@laximotechsolutions.com" className="font-medium text-teal-700 hover:underline">
+                info@laximotechsolutions.com
+              </a>
+            </p>
           </div>
-          <h2 className="text-2xl font-semibold text-slate-900">Sign in</h2>
-          <p className="mt-1 mb-6 text-sm text-muted-foreground">Use the account your administrator created for you.</p>
-          <Suspense>
-            <LoginForm />
-          </Suspense>
         </div>
       </div>
     </div>
