@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowLeft, BarChart3, Mail, MapPin, MessageCircle, Users } from "lucide-react";
+import { CookieSettingsButton } from "@/components/consent/cookie-consent";
 import { LogoMark } from "@/components/layout/logo";
 import { LoginForm } from "./login-form";
 
@@ -74,6 +75,13 @@ export default function LoginPage() {
               <a href="mailto:info@laximotechsolutions.com" className="font-medium text-teal-700 hover:underline">
                 info@laximotechsolutions.com
               </a>
+            </p>
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              <Link href="/cookies" className="hover:text-teal-700 hover:underline">
+                Cookie policy
+              </Link>
+              {" · "}
+              <CookieSettingsButton />
             </p>
           </div>
         </div>

@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { CrmMockup } from "@/components/landing/crm-mockup";
+import { CookieSettingsButton } from "@/components/consent/cookie-consent";
 import { LogoMark } from "@/components/layout/logo";
 
 export const metadata: Metadata = {
@@ -186,7 +187,15 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="border-t py-6 text-center text-sm text-slate-500">© Laximo Tech Solutions · AI · Software · Cloud · Web · Mobile · Digital Marketing</footer>
+      <footer className="border-t py-6 text-center text-sm text-slate-500">
+        <p>© Laximo Tech Solutions · AI · Software · Cloud · Web · Mobile · Digital Marketing</p>
+        <p className="mt-2 flex justify-center gap-4">
+          <Link href="/cookies" className="hover:text-teal-700 hover:underline">
+            Cookie policy
+          </Link>
+          <CookieSettingsButton />
+        </p>
+      </footer>
     </div>
   );
 }

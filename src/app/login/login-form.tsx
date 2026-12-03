@@ -10,6 +10,7 @@ import { Field } from "@/components/common/field";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { markActive } from "@/components/session/idle-logout";
 import { api } from "@/lib/api-client";
 import { loginSchema } from "@/lib/schemas";
 
@@ -23,6 +24,7 @@ export function LoginForm() {
     setError(null);
     try {
       await api.post("/api/auth/login", values);
+      markActive();
       const next = params.get("next");
       router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
     } catch (e) {
@@ -32,6 +34,11 @@ export function LoginForm() {
 
   return (
     <form onSubmit={onSubmit} className="grid gap-4" noValidate>
+      {!error && params.get("reason") === "idle" && (
+        <Alert>
+          <AlertDescription>You were signed out after 15 minutes of inactivity. Please sign in again.</AlertDescription>
+        </Alert>
+      )}
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
