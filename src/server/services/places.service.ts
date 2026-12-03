@@ -32,6 +32,19 @@ const SEARCH_FIELDS = [
   "nextPageToken",
 ].join(",");
 
+/** Google's error reasons → what to change in Google Cloud Console. */
+const PLACES_FIXES: Record<string, string> = {
+  SERVICE_DISABLED: "enable \"Places API (New)\" for this key's project in Google Cloud Console → APIs & Services → Library.",
+  API_KEY_SERVICE_BLOCKED: "this key's API restrictions don't include \"Places API (New)\". Edit the key and add it.",
+  ACCESS_DENIED: "Google Cloud refused this project. Enable \"Places API (New)\" (not only the legacy \"Places API\") and link a billing account to the project.",
+  BILLING_DISABLED: "turn on billing for this key's Google Cloud project.",
+  API_KEY_INVALID: "the key is wrong or deleted. Copy it again from Google Cloud Console → Credentials.",
+  API_KEY_HTTP_REFERRER_BLOCKED: "the key is restricted to websites (HTTP referrers). Server calls need Application restriction \"None\" or \"IP addresses\".",
+  API_KEY_IP_ADDRESS_BLOCKED: "the key's IP restriction doesn't include this server's IP address.",
+  API_KEY_ANDROID_APP_BLOCKED: "the key is restricted to Android apps. Use Application restriction \"None\" or \"IP addresses\".",
+  API_KEY_IOS_APP_BLOCKED: "the key is restricted to iOS apps. Use Application restriction \"None\" or \"IP addresses\".",
+};
+
 /** The caller resolves the key (Super Admin's → .env → the user's own) via credential.service. */
 async function placesFetch<T>(key: string, path: string, init: RequestInit & { fieldMask: string }): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -45,9 +58,14 @@ async function placesFetch<T>(key: string, path: string, init: RequestInit & { f
     cache: "no-store",
   });
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; status?: string } };
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string; status?: string; details?: { reason?: string; metadata?: Record<string, string> }[] };
+    };
+    const reason = body.error?.details?.find((d) => d.reason)?.reason;
+    if (process.env.NODE_ENV !== "production") console.warn("[places] Google error", res.status, JSON.stringify(body.error));
     const msg = body.error?.message ?? `Places API error ${res.status}`;
-    throw new ProviderError(`Google Places: ${msg}`, res.status === 429 || res.status >= 500, res.status);
+    const fix = reason ? PLACES_FIXES[reason] : undefined;
+    throw new ProviderError(`Google Places: ${msg}${fix ? ` — ${fix}` : reason ? ` (${reason})` : ""}`, res.status === 429 || res.status >= 500, res.status);
   }
   return res.json() as Promise<T>;
 }
