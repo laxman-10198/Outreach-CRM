@@ -82,17 +82,34 @@ export function LeadSearch() {
   const listRef = useRef<HTMLDivElement>(null);
 
   // ─── Search ─────────────────────────────────────────────────────────────
+  // Bumped on every new search so a late reply from an earlier search (or its "Load more") is ignored.
+  const searchSeq = useRef(0);
   const search = useMutation({
-    mutationFn: (opts: { more?: boolean }) =>
-      api.post<SearchResponse>("/api/places/search", {
+    mutationFn: async (opts: { more?: boolean }) => {
+      const seq = opts.more ? searchSeq.current : ++searchSeq.current;
+      const r = await api.post<SearchResponse>("/api/places/search", {
         query: query.trim() || undefined,
         category: category || undefined,
         location,
         radiusKm,
         pageToken: opts.more ? nextPageToken : undefined,
         searchId: opts.more ? (searchId ?? undefined) : undefined,
-      }),
+      });
+      return { ...r, stale: seq !== searchSeq.current };
+    },
+    onMutate: ({ more }) => {
+      if (more) return;
+      // A new search starts from a clean slate: previous results, pins, selection and paging are cleared right away.
+      setResults([]);
+      setSelected(new Set());
+      setSearchId(null);
+      setNextPageToken(undefined);
+      setActiveId(null);
+      setSearched(null);
+      listRef.current?.scrollTo({ top: 0 });
+    },
     onSuccess: (r, { more }) => {
+      if (r.stale) return;
       setSearchId(r.searchId);
       setNextPageToken(r.nextPageToken);
       if (more) {
@@ -104,7 +121,6 @@ export function LeadSearch() {
         setResults(r.results);
         setSelected(new Set(r.results.map((p) => p.placeId)));
         setSearched({ category: PLACE_CATEGORIES.find((c) => c.type === category)?.label, label: location.label });
-        listRef.current?.scrollTo({ top: 0 });
         qc.invalidateQueries({ queryKey: ["search-history"] });
       }
       if (!r.results.length && !more) toast.info("No businesses found inside this radius. Try a larger radius or a different term.");
