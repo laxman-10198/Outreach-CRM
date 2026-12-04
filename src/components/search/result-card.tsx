@@ -51,12 +51,15 @@ export function ResultCard({
       id={`result-${r.placeId}`}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={cn("flex gap-3 rounded-xl border bg-card p-3 transition-shadow sm:gap-4", active && "ring-2 ring-amber-400", selected && "border-primary/40 bg-teal-50/30")}
+      className={cn("flex h-full flex-col gap-3 rounded-xl border bg-card p-3 transition-shadow hover:shadow-sm", active && "ring-2 ring-amber-400", selected && "border-primary/40 bg-teal-50/30")}
     >
-      <div className="flex items-start pt-1">
-        <Checkbox checked={selected} onCheckedChange={onToggle} aria-label={`Select ${r.name}`} />
-      </div>
-      <div className="hidden size-28 shrink-0 overflow-hidden rounded-lg bg-muted sm:block">
+      <div className="relative h-32 shrink-0 overflow-hidden rounded-lg bg-muted">
+        <span className="absolute top-2 left-2 z-10 flex rounded-md bg-white/95 p-1 shadow-sm">
+          <Checkbox checked={selected} onCheckedChange={onToggle} aria-label={`Select ${r.name}`} />
+        </span>
+        <span title="Lead score" className={cn("absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold shadow-sm", scoreTone)}>
+          <BarChart3 className="size-3.5" /> {r.score}
+        </span>
         {r.photoName ? (
           // eslint-disable-next-line @next/next/no-img-element -- redirected Google photo URL, not optimisable
           <img src={`/api/places/photo?name=${encodeURIComponent(r.photoName)}&w=300`} alt="" loading="lazy" className="size-full object-cover" />
@@ -64,8 +67,8 @@ export function ResultCard({
           <div className="flex size-full items-center justify-center text-2xl font-semibold text-slate-400">{r.name.charAt(0)}</div>
         )}
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h3 className="truncate text-base font-semibold text-slate-900">{r.name}</h3>
             <div className="mt-0.5 flex flex-wrap items-center gap-2">
@@ -74,10 +77,7 @@ export function ResultCard({
               {r.category && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">{r.category}</span>}
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold", scoreTone)}>
-              <BarChart3 className="size-3.5" /> Lead Score: {r.score}
-            </span>
+          <div className="shrink-0">
             {inCrm ? (
               <Link href={`/leads/${r.existingLeadId}`} className="rounded-md bg-violet-50 px-2 py-1 text-xs font-medium text-violet-700 hover:underline">
                 In CRM
@@ -120,14 +120,14 @@ export function ResultCard({
           </div>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-3">
+        <div className="mt-auto flex flex-col gap-2.5 pt-2.5">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
             <ServiceFlag on={r.serviceOptions?.dineIn} label="Dine-in" />
             <ServiceFlag on={r.serviceOptions?.takeout} label="Takeaway" />
             <ServiceFlag on={r.serviceOptions?.delivery} label="Delivery" />
             <ServiceFlag on={r.serviceOptions?.curbsidePickup} label="Curbside" />
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <Button size="sm" onClick={onAdd} disabled={adding || inCrm} className="bg-[#0f4c5c] hover:bg-[#0f4c5c]/90">
               {adding ? <Loader2 className="animate-spin" /> : <UserPlus />} {inCrm ? "Added" : "Add Lead"}
             </Button>

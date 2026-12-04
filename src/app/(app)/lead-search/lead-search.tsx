@@ -1,14 +1,17 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
   BookmarkCheck,
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Database,
   FileSpreadsheet,
   History,
@@ -28,13 +31,10 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { CampaignStatusBadge } from "@/components/common/badges";
-import { Panel } from "@/components/common/card-section";
 import { EmptyState } from "@/components/common/empty-state";
 import { KpiCard } from "@/components/common/kpi-card";
 import { PageHeader } from "@/components/common/page-header";
 import { SimpleSelect } from "@/components/common/simple-select";
-import { CampaignForm } from "@/components/campaigns/campaign-form";
 import { ComposeEmailDialog } from "@/components/leads/compose-email-dialog";
 import { ComposeWhatsappDialog } from "@/components/leads/compose-whatsapp-dialog";
 import { LocationAutocomplete, type PickedLocation } from "@/components/search/location-autocomplete";
@@ -47,13 +47,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/hooks/use-me";
 import { api, downloadPost } from "@/lib/api-client";
 import { PLACE_CATEGORIES, RADIUS_OPTIONS_KM } from "@/lib/constants";
-import type { CampaignRow, CredentialStatusRow, PlaceResult, SearchResponse } from "@/lib/types";
+import { readLastLocation, saveLastLocation } from "@/lib/location-pref";
+import type { CredentialStatusRow, PlaceResult, SearchResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SearchMap = dynamic(() => import("@/components/search/search-map"), {
   ssr: false,
   loading: () => <Skeleton className="size-full rounded-none" />,
 });
+
+const PAGE_SIZE = 12;
+type ContactFilter = "all" | "phone" | "email" | "both";
+const CONTACT_FILTERS: { value: ContactFilter; label: string; icon?: typeof Phone }[] = [
+  { value: "all", label: "All" },
+  { value: "phone", label: "Mobile number", icon: Phone },
+  { value: "email", label: "Email", icon: Mail },
+  { value: "both", label: "Both" },
+];
+const matchesContact = (r: PlaceResult, f: ContactFilter) =>
+  f === "all" ? true : f === "phone" ? !!r.phone : f === "email" ? !!r.email : !!r.phone && !!r.email;
 
 type ImportResult = { created: number; merged: number; alreadyInCrm: number; duplicatesInBatch: number; leadIds: string[]; byPlaceId: Record<string, string> };
 type HistoryItem = { _id: string; query?: string; category?: string; location: PickedLocation; radiusKm: number; resultCount: number; saved: boolean; name?: string; createdAt: string };
@@ -65,7 +77,37 @@ export function LeadSearch() {
   const { has } = useMe();
   const [query, setQuery] = useState("restaurants near me");
   const [category, setCategory] = useState("restaurant");
-  const [location, setLocation] = useState<PickedLocation>(DEFAULT_LOCATION);
+  const [location, setLocationState] = useState<PickedLocation>(DEFAULT_LOCATION);
+  // Set once the user chooses a place themselves, so a slow geolocation answer doesn't move the map away from it.
+  const userPicked = useRef(false);
+  const setLocation = (l: PickedLocation) => {
+    userPicked.current = true;
+    setLocationState(l);
+    saveLastLocation(l);
+  };
+
+  // Open at the last location (cookie) straight away, then move to where the user is now.
+  useEffect(() => {
+    const saved = readLastLocation();
+    // Browser-only data (cookie, geolocation), so it can only be applied after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (saved) setLocationState(saved);
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        if (userPicked.current) return;
+        const here = { label: "Current location", lat: p.coords.latitude, lng: p.coords.longitude };
+        setLocationState(here);
+        saveLastLocation(here);
+      },
+      () => {
+        if (saved || sessionStorage.getItem("lx:geo-hint")) return;
+        sessionStorage.setItem("lx:geo-hint", "1");
+        toast.info("Allow location access in your browser to start from where you are. Showing New York for now.");
+      },
+      { timeout: 10_000, maximumAge: 5 * 60_000 },
+    );
+  }, []);
   const [radiusKm, setRadiusKm] = useState(10);
   const [satellite, setSatellite] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -78,12 +120,16 @@ export function LeadSearch() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState("relevance");
+  const [contactFilter, setContactFilter] = useState<ContactFilter>("all");
+  const [page, setPage] = useState(0);
+  const router = useRouter();
   const [compose, setCompose] = useState<{ kind: "email" | "whatsapp"; lead: { _id: string; name: string; email?: string; phone?: string } } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // ─── Search ─────────────────────────────────────────────────────────────
   // Bumped on every new search so a late reply from an earlier search (or its "Load more") is ignored.
   const searchSeq = useRef(0);
+  const advanceAfterMore = useRef(false);
   const search = useMutation({
     mutationFn: async (opts: { more?: boolean }) => {
       const seq = opts.more ? searchSeq.current : ++searchSeq.current;
@@ -106,7 +152,7 @@ export function LeadSearch() {
       setNextPageToken(undefined);
       setActiveId(null);
       setSearched(null);
-      listRef.current?.scrollTo({ top: 0 });
+      setPage(0);
     },
     onSuccess: (r, { more }) => {
       if (r.stale) return;
@@ -117,6 +163,8 @@ export function LeadSearch() {
           const seen = new Set(prev.map((p) => p.placeId));
           return [...prev, ...r.results.filter((p) => !seen.has(p.placeId))];
         });
+        // "Next" on the last page fetched more from Google. A full page moves on; a part-full one stays, as the new results fill it first.
+        if (advanceAfterMore.current) setPage((p) => p + 1);
       } else {
         setResults(r.results);
         setSelected(new Set(r.results.map((p) => p.placeId)));
@@ -186,6 +234,40 @@ export function LeadSearch() {
     return list;
   }, [results, sort]);
 
+  const filtered = useMemo(() => sorted.filter((r) => matchesContact(r, contactFilter)), [sorted, contactFilter]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageItems = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const hasNext = currentPage < pageCount - 1 || !!nextPageToken;
+  const filterCounts = useMemo(
+    () => Object.fromEntries(CONTACT_FILTERS.map((f) => [f.value, results.filter((r) => matchesContact(r, f.value)).length])) as Record<ContactFilter, number>,
+    [results],
+  );
+
+  function goNext() {
+    if (currentPage < pageCount - 1) setPage(currentPage + 1);
+    else if (nextPageToken) {
+      advanceAfterMore.current = pageItems.length === PAGE_SIZE;
+      search.mutate({ more: true });
+    }
+    listRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function goPrev() {
+    setPage(Math.max(0, currentPage - 1));
+    listRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // Adds the selected businesses to the CRM, then opens Campaigns → New with them as recipients.
+  const startCampaign = useMutation({
+    mutationFn: async () => (await importIds([...selected])).leadIds,
+    onSuccess: (leadIds) => {
+      sessionStorage.setItem("lx:campaign-leads", JSON.stringify(leadIds));
+      const name = searched ? `${searched.label.split(",")[0]} ${searched.category ?? "Business"} Outreach` : "";
+      router.push(`/campaigns/new?from=selection${name ? `&name=${encodeURIComponent(name)}` : ""}`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
   const counts = useMemo(() => {
     const inCrm = results.filter((r) => r.existingLeadId).length;
     return {
@@ -197,7 +279,8 @@ export function LeadSearch() {
     };
   }, [results]);
 
-  const allSelected = results.length > 0 && selected.size === results.length;
+  const allSelected = filtered.length > 0 && filtered.every((r) => selected.has(r.placeId));
+  const someSelected = filtered.some((r) => selected.has(r.placeId));
   const toggle = (id: string) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -208,14 +291,17 @@ export function LeadSearch() {
 
   function focusResult(placeId: string) {
     setActiveId(placeId);
-    document.getElementById(`result-${placeId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    // The pin's card may be on another page of the grid.
+    const idx = filtered.findIndex((r) => r.placeId === placeId);
+    if (idx >= 0) setPage(Math.floor(idx / PAGE_SIZE));
+    setTimeout(() => document.getElementById(`result-${placeId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
   }
 
   function locateMe() {
     if (!navigator.geolocation) return toast.error("Geolocation isn't available in this browser");
     navigator.geolocation.getCurrentPosition(
-      (p) => setLocation({ label: "My location", lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => toast.error("Couldn't get your location"),
+      (p) => setLocation({ label: "Current location", lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => toast.error("Couldn't get your location. Check that location access is allowed for this site."),
       { timeout: 10_000 },
     );
   }
@@ -297,16 +383,16 @@ export function LeadSearch() {
         </Button>
       </form>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(300px,380px)_minmax(0,1fr)_380px]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
         {/* Map */}
         {/* `isolate` keeps Leaflet's layers and the z-[1000] overlay buttons inside the map, so they never draw over
             the top bar or other content. The map stays in its place in the layout while the page scrolls. */}
-        <div className={cn("isolate overflow-hidden rounded-xl border bg-card shadow-xs", fullscreen ? "fixed inset-3 z-50" : "relative h-[420px] lg:h-[600px]")}>
+        <div className={cn("isolate overflow-hidden rounded-xl border bg-card shadow-xs", fullscreen ? "fixed inset-3 z-50" : "relative h-[420px] lg:sticky lg:top-20 lg:h-[calc(100vh-6rem)] lg:max-h-[760px]")}>
           <SearchMap
             center={location}
             radiusKm={radiusKm}
             label={location.label}
-            results={results}
+            results={filtered}
             selected={selected}
             activeId={activeId}
             satellite={satellite}
@@ -349,7 +435,10 @@ export function LeadSearch() {
               <SimpleSelect
                 className="h-8 w-36"
                 value={sort}
-                onChange={setSort}
+                onChange={(v) => {
+                  setSort(v);
+                  setPage(0);
+                }}
                 options={[
                   { value: "relevance", label: "Relevance" },
                   { value: "score", label: "Lead score" },
@@ -371,17 +460,51 @@ export function LeadSearch() {
                   Duplicate / in CRM: {counts.inCrm}
                 </span>
               </div>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by contact details">
+                <span className="text-sm text-slate-600">Show businesses with:</span>
+                {CONTACT_FILTERS.map((f) => (
+                  <button
+                    key={f.value}
+                    type="button"
+                    aria-pressed={contactFilter === f.value}
+                    onClick={() => {
+                      setContactFilter(f.value);
+                      setPage(0);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium transition-colors",
+                      contactFilter === f.value ? "border-primary bg-primary text-white" : "bg-white text-slate-700 hover:bg-muted",
+                    )}
+                  >
+                    {f.icon && <f.icon className="size-3.5" />}
+                    {f.label}
+                    <span className={cn("rounded-full px-1.5 text-xs tabular-nums", contactFilter === f.value ? "bg-white/20" : "bg-slate-100")}>{filterCounts[f.value]}</span>
+                  </button>
+                ))}
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800">
                   <Checkbox
                     checked={allSelected}
-                    indeterminate={selected.size > 0 && !allSelected}
-                    onCheckedChange={(c) => setSelected(c ? new Set(results.map((r) => r.placeId)) : new Set())}
-                    aria-label="Select all results"
+                    indeterminate={someSelected && !allSelected}
+                    onCheckedChange={(c) =>
+                      setSelected((s) => {
+                        const n = new Set(s);
+                        for (const r of filtered) if (c) n.add(r.placeId);
+                        else n.delete(r.placeId);
+                        return n;
+                      })
+                    }
+                    aria-label="Select all shown results"
                   />
-                  Select All ({results.length})
+                  Select All ({filtered.length})
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {has("campaigns") && (
+                    <Button onClick={() => startCampaign.mutate()} disabled={!selected.size || startCampaign.isPending || !canWrite} className="bg-green-600 hover:bg-green-600/90">
+                      {startCampaign.isPending ? <Loader2 className="animate-spin" /> : <Send />} Create Campaign{selected.size ? ` (${selected.size})` : ""}
+                    </Button>
+                  )}
                   <Button onClick={() => addSelected.mutate()} disabled={!selected.size || addSelected.isPending || !canWrite} className="bg-[#0f4c5c] hover:bg-[#0f4c5c]/90">
                     {addSelected.isPending ? <Loader2 className="animate-spin" /> : <Database />} Add {selected.size ? selected.size : ""} to CRM
                   </Button>
@@ -399,18 +522,29 @@ export function LeadSearch() {
             </div>
           )}
 
-          <div ref={listRef} className="space-y-3 p-3 sm:p-4">
+          <div ref={listRef} className="scroll-mt-20 p-3 sm:p-4">
             {search.isPending && !search.variables?.more ? (
-              Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-36 w-full rounded-xl" />)
+              <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-80 w-full rounded-xl" />
+                ))}
+              </div>
             ) : results.length === 0 ? (
               <EmptyState
                 icon={searched ? SearchX : Building2}
                 title={searched ? "No businesses in this area" : "Find businesses to contact"}
                 description={searched ? "Widen the radius, move the pin, or try a broader keyword." : "Choose a category and location, set the radius and press Search. Results come from Google Places."}
               />
+            ) : filtered.length === 0 ? (
+              <EmptyState
+                icon={SearchX}
+                title="No businesses match this filter"
+                description="None of these results have the contact details you picked. Choose another filter or run a new search."
+              />
             ) : (
               <>
-                {sorted.map((r) => (
+                <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+                {pageItems.map((r) => (
                   <ResultCard
                     key={r.placeId}
                     r={r}
@@ -424,39 +558,31 @@ export function LeadSearch() {
                     onWhatsapp={() => setCompose({ kind: "whatsapp", lead: { _id: r.existingLeadId!, name: r.name, phone: r.internationalPhone ?? r.phone } })}
                   />
                 ))}
-                {nextPageToken && (
-                  <Button variant="outline" className="w-full" onClick={() => search.mutate({ more: true })} disabled={search.isPending}>
-                    {search.isPending ? <Loader2 className="animate-spin" /> : null} Load more results
-                  </Button>
-                )}
+                </div>
+                <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4" aria-label="Results pages">
+                  <p className="text-sm text-slate-600">
+                    Showing <span className="font-medium text-slate-900">{currentPage * PAGE_SIZE + 1}–{currentPage * PAGE_SIZE + pageItems.length}</span> of{" "}
+                    <span className="font-medium text-slate-900">{filtered.length}</span>
+                    {nextPageToken && <span className="text-slate-500"> · more available from Google</span>}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={goPrev} disabled={currentPage === 0 || search.isPending}>
+                      <ChevronLeft /> Previous
+                    </Button>
+                    <span className="min-w-20 text-center text-sm text-slate-600 tabular-nums">
+                      Page {currentPage + 1} of {pageCount}
+                      {nextPageToken ? "+" : ""}
+                    </span>
+                    <Button variant="outline" onClick={goNext} disabled={!hasNext || search.isPending}>
+                      {search.isPending && search.variables?.more ? <Loader2 className="animate-spin" /> : null} Next <ChevronRight />
+                    </Button>
+                  </div>
+                </nav>
               </>
             )}
           </div>
         </section>
 
-        {/* Campaign panel */}
-        <div className="space-y-5 lg:col-span-2 2xl:col-span-1">
-          <Panel title={<span className="text-lg text-[#1e3a8a]">Create Campaign</span>} icon={<Send className="size-5 text-[#1e3a8a]" />} className="border-violet-100 bg-gradient-to-b from-violet-50/60 to-white">
-            {has("campaigns") ? (
-              <CampaignForm
-                compact
-                defaultName={searched ? `${searched.label.split(",")[0]} ${searched.category ?? "Business"} Outreach` : ""}
-                recipients={
-                  selected.size
-                    ? {
-                        kind: "resolve",
-                        count: selected.size,
-                        resolve: async () => (await importIds([...selected])).leadIds,
-                      }
-                    : { kind: "none" }
-                }
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">Campaigns aren’t enabled for your account. Ask your Super Admin for access.</p>
-            )}
-          </Panel>
-          <RecentCampaigns />
-        </div>
       </div>
 
       <ComposeEmailDialog open={compose?.kind === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={compose?.kind === "email" ? compose.lead : null} />
@@ -520,38 +646,6 @@ function SavedSearchesButton({ saved, onPick }: { saved?: boolean; onPick: (h: H
     </Popover>
   );
 }
-
-function RecentCampaigns() {
-  const { data } = useQuery({ queryKey: ["campaigns", "recent"], queryFn: () => api.get<{ items: CampaignRow[] }>("/api/campaigns?pageSize=4") });
-  if (!data?.items.length) return null;
-  return (
-    <Panel title="Campaign Activity" actions={<Link href="/campaigns" className="text-sm font-medium text-primary hover:underline">View all</Link>} bodyClassName="p-0">
-      <ul className="divide-y">
-        {data.items.map((c) => {
-          const done = c.stats.total ? Math.round(((c.stats.total - c.stats.pending) / c.stats.total) * 100) : 0;
-          return (
-            <li key={c._id}>
-              <Link href={`/campaigns/${c._id}`} className="block px-4 py-3 hover:bg-muted/60">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-slate-800">{c.name}</span>
-                  <CampaignStatusBadge status={c.status} />
-                </div>
-                <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                  <span>{c.channel === "EMAIL" ? "Email" : "WhatsApp"} · {c.totalRecipients} recipients</span>
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${done}%` }} />
-                  </div>
-                  <span className="tabular-nums">{done}%</span>
-                </div>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </Panel>
-  );
-}
-
 
 /** Lead Search can't run without a Google Places key — point the user at Keys & Credentials. */
 function KeySetupNotice() {

@@ -14,6 +14,7 @@ const SECTIONS: { title: string; text: string; rows: Row[] }[] = [
     rows: [
       { name: "lx_session", provider: "Laximo", purpose: "Keeps you signed in (secure, HTTP-only).", duration: "Up to 7 days; ends after 15 minutes of inactivity or on sign-out" },
       { name: "lx_consent", provider: "Laximo", purpose: "Remembers your cookie choices.", duration: "6 months" },
+      { name: "lx_last_location", provider: "Laximo", purpose: "Remembers your last Lead Search location so the map opens there.", duration: "30 days" },
       { name: "lx_last_activity (local storage)", provider: "Laximo", purpose: "Signs you out after 15 minutes of inactivity, across all open tabs.", duration: "Cleared on sign-out" },
     ],
   },
