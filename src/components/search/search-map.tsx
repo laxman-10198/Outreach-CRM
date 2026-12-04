@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Circle, MapContainer, Marker, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { LeafletContext, createLeafletContext, type LeafletContextInterface } from "@react-leaflet/core";
+import { Circle, Marker, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { PlaceResult } from "@/lib/types";
 
 const TILES = {
@@ -29,6 +30,60 @@ const CENTER_ICON = pin("#2563eb", 34);
 const RESULT_ICON = pin("#e11d48", 24);
 const RESULT_ICON_SELECTED = pin("#0d9488", 26);
 const RESULT_ICON_ACTIVE = pin("#f59e0b", 32);
+
+const removedMaps = new WeakSet<L.Map>();
+
+/**
+ * Stands in for react-leaflet's MapContainer, which removes the Leaflet map whenever its effect is cleaned up but
+ * keeps using it. React also cleans up and re-runs effects *without* unmounting: when Cache Components hides and
+ * re-shows this page, on Fast Refresh, and in Strict Mode. The layers then attach to a removed map and crash with
+ * "getPane() is undefined … appendChild". Here the map is only destroyed once its element has really left the page.
+ */
+function StableMapContainer({
+  center,
+  zoom,
+  className,
+  children,
+  ...options
+}: L.MapOptions & { center: [number, number]; zoom: number; className?: string; children: React.ReactNode }) {
+  const nodeRef = useRef<HTMLDivElement>(null);
+  const initial = useRef({ center, zoom, options });
+  const mapRef = useRef<L.Map | null>(null);
+  const [context, setContext] = useState<LeafletContextInterface | null>(null);
+
+  useEffect(() => {
+    const node = nodeRef.current;
+    if (!node) return;
+    // Kept in a ref, not only in state: the effect can run twice before the state update lands.
+    let map = mapRef.current;
+    if (!map || removedMaps.has(map)) {
+      map = L.map(node, initial.current.options).setView(initial.current.center, initial.current.zoom);
+      mapRef.current = map;
+    }
+    // The map can only be created once the element exists, so this has to happen in an effect.
+    if (context?.map !== map) setContext(createLeafletContext(map));
+    const current = map;
+    return () => {
+      setTimeout(() => {
+        if (!node.isConnected && !removedMaps.has(current)) {
+          removedMaps.add(current);
+          current.remove();
+        }
+      }, 0);
+    };
+  }, [context]);
+
+  return (
+    <div ref={nodeRef} className={className}>
+      {/* Keyed by map, so a re-created map gets fresh layers instead of ones bound to the old map. */}
+      {context && (
+        <Fragment key={L.stamp(context.map)}>
+          <LeafletContext value={context}>{children}</LeafletContext>
+        </Fragment>
+      )}
+    </div>
+  );
+}
 
 function ClickToMove({ onPick }: { onPick: (lat: number, lng: number) => void }) {
   useMapEvents({ click: (e) => onPick(e.latlng.lat, e.latlng.lng) });
@@ -70,7 +125,7 @@ export default function SearchMap({
   const tiles = satellite ? TILES.satellite : TILES.map;
   const located = useMemo(() => results.filter((r) => r.lat != null && r.lng != null), [results]);
   return (
-    <MapContainer center={[center.lat, center.lng]} zoom={12} className="size-full" zoomControl={false} attributionControl>
+    <StableMapContainer center={[center.lat, center.lng]} zoom={12} className="size-full" zoomControl={false} attributionControl>
       <TileLayer key={tiles.url} url={tiles.url} attribution={tiles.attribution} maxZoom={19} />
       <ClickToMove onPick={onPick} />
       <FitRadius center={center} radiusKm={radiusKm} fullscreen={fullscreen} />
@@ -98,6 +153,6 @@ export default function SearchMap({
           <Tooltip direction="top" offset={[0, -28]}>{r.name}</Tooltip>
         </Marker>
       ))}
-    </MapContainer>
+    </StableMapContainer>
   );
 }
