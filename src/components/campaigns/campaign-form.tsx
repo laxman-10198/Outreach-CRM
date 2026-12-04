@@ -13,6 +13,7 @@ import { Field } from "@/components/common/field";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useEmailAccounts, useTemplates, useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
@@ -26,7 +27,8 @@ const formSchema = z
     channel: z.enum(["EMAIL", "WHATSAPP"]),
     accountId: z.string().min(1, "Pick a sender"),
     templateId: z.string().min(1, "Pick a template"),
-    recipientMode: z.enum(["provided", "all"]),
+    recipientMode: z.enum(["provided", "all", "manual"]),
+    manualEntries: z.string(),
     filterStatus: z.string(),
     sendingMode: z.enum(["SEQUENTIAL", "BATCH"]),
     interval: z.number({ error: "Enter a number" }).int().min(1),
@@ -35,9 +37,13 @@ const formSchema = z
     startMode: z.enum(["now", "scheduled"]),
     startAt: z.string(),
   })
+  .refine((v) => v.recipientMode !== "manual" || splitEntries(v.manualEntries).length > 0, { message: "Add at least one recipient", path: ["manualEntries"] })
   .refine((v) => (v.unit === "minutes" ? v.interval * 60 : v.interval) >= 5, { message: "Minimum interval is 5 seconds", path: ["interval"] })
   .refine((v) => v.startMode === "now" || (v.startAt && new Date(v.startAt).getTime() > Date.now()), { message: "Pick a time in the future", path: ["startAt"] });
 type FormValues = z.infer<typeof formSchema>;
+
+/** One recipient per line; commas and semicolons also separate. Duplicates are dropped. */
+const splitEntries = (text: string) => [...new Set(text.split(/[\n,;]+/).map((e) => e.trim()).filter(Boolean))];
 
 export type RecipientsSource =
   | { kind: "ids"; leadIds: string[] }
@@ -57,7 +63,8 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
       channel: "EMAIL",
       accountId: "",
       templateId: "",
-      recipientMode: recipients.kind === "none" ? "all" : "provided",
+      recipientMode: recipients.kind === "none" ? "manual" : "provided",
+      manualEntries: "",
       filterStatus: "NEW",
       sendingMode: "SEQUENTIAL",
       interval: 20,
@@ -68,10 +75,11 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
     },
   });
   const { register, control, setValue, formState } = form;
-  const [channel, sendingMode, interval, unit, startMode, recipientMode, accountId] = useWatch({
+  const [channel, sendingMode, interval, unit, startMode, recipientMode, accountId, manualEntries] = useWatch({
     control,
-    name: ["channel", "sendingMode", "interval", "unit", "startMode", "recipientMode", "accountId"],
+    name: ["channel", "sendingMode", "interval", "unit", "startMode", "recipientMode", "accountId", "manualEntries"],
   });
+  const manualCount = splitEntries(manualEntries ?? "").length;
 
   const emailAccounts = useEmailAccounts();
   const waAccounts = useWhatsappAccounts();
@@ -97,7 +105,11 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
   const create = useMutation({
     mutationFn: async ({ values, draft }: { values: FormValues; draft: boolean }) => {
       let recipientsBody: { type: "leads"; leadIds: string[] } | { type: "filter"; filter: Partial<LeadFilter> };
-      if (values.recipientMode === "provided") {
+      if (values.recipientMode === "manual") {
+        // Saves each typed address as a lead first (or matches an existing one).
+        const r = await api.post<{ leadIds: string[] }>("/api/leads/quick-add", { channel: values.channel, entries: splitEntries(values.manualEntries) });
+        recipientsBody = { type: "leads", leadIds: r.leadIds };
+      } else if (values.recipientMode === "provided") {
         const ids = recipients.kind === "ids" ? recipients.leadIds : recipients.kind === "resolve" ? await recipients.resolve() : [];
         if (!ids.length) throw new Error("Select at least one lead");
         recipientsBody = { type: "leads", leadIds: ids };
@@ -120,6 +132,7 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
     onSuccess: (r, { draft }) => {
       toast.success(`${draft ? "Draft saved" : "Campaign created"} — ${r.totalRecipients} recipient${r.totalRecipients === 1 ? "" : "s"}`);
       qc.invalidateQueries({ queryKey: ["campaigns"] });
+      qc.invalidateQueries({ queryKey: ["leads"] });
       if (onCreated) onCreated(r.id);
       else router.push(`/campaigns/${r.id}`);
     },
@@ -184,12 +197,15 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
           control={control}
           name="recipientMode"
           render={({ field }) => (
-            <RadioGroup value={field.value} onValueChange={field.onChange} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <RadioGroup value={field.value} onValueChange={field.onChange} className={cn("grid grid-cols-1 gap-2", compact ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
               <label className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-sm", field.value === "provided" && "border-primary bg-teal-50/60", recipients.kind === "none" && "opacity-50")}>
                 <RadioGroupItem value="provided" disabled={recipients.kind === "none"} /> Selected Leads ({providedCount.toLocaleString()})
               </label>
               <label className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-sm", field.value === "all" && "border-primary bg-teal-50/60")}>
                 <RadioGroupItem value="all" /> Leads by status
+              </label>
+              <label className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-sm", field.value === "manual" && "border-primary bg-teal-50/60")}>
+                <RadioGroupItem value="manual" /> {channel === "EMAIL" ? "Enter emails" : "Enter WhatsApp numbers"}
               </label>
             </RadioGroup>
           )}
@@ -206,6 +222,23 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
               />
             )}
           />
+        )}
+        {recipientMode === "manual" && (
+          <div className="grid gap-1.5">
+            <Textarea
+              rows={5}
+              aria-label={channel === "EMAIL" ? "Email addresses" : "WhatsApp numbers"}
+              placeholder={channel === "EMAIL" ? "info@example.com\nsales@another-business.com" : "+91 98765 43210\n+1 212 555 0147"}
+              className="font-mono text-sm"
+              {...register("manualEntries")}
+            />
+            <p className={cn("text-xs", formState.errors.manualEntries ? "text-destructive" : "text-muted-foreground")}>
+              {formState.errors.manualEntries?.message ??
+                `${manualCount} ${channel === "EMAIL" ? (manualCount === 1 ? "email address" : "email addresses") : manualCount === 1 ? "number" : "numbers"} · one per line, or separated by commas. ${
+                  channel === "EMAIL" ? "" : "Include the country code. "
+                }Each one is saved as a lead before sending.`}
+            </p>
+          </div>
         )}
         <p className="text-xs text-muted-foreground">Do-not-contact, opted-out, and leads without a {channel === "EMAIL" ? "valid email" : "phone number"} are skipped automatically.</p>
       </Field>

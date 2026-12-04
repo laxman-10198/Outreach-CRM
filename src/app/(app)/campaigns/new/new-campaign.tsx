@@ -33,7 +33,7 @@ export function NewCampaign() {
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <Panel>
-          <CampaignForm recipients={recipients} />
+          <CampaignForm key={recipients.kind} recipients={recipients} defaultName={params.get("name") ?? ""} />
         </Panel>
         <Panel title="Sending responsibly" icon={<ShieldCheck className="size-4 text-emerald-600" />}>
           <ul className="space-y-2.5 text-sm text-slate-600">
