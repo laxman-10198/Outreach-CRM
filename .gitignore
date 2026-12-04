@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local dev databases
 /.data
+
+# bundled background worker
+/dist
