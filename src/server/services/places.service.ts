@@ -74,7 +74,8 @@ type GPlace = {
   id: string;
   displayName?: { text: string };
   formattedAddress?: string;
-  addressComponents?: { longText: string; shortText: string; types: string[] }[];
+  // Google omits `types` (and sometimes the texts) on some components, e.g. for many addresses in India.
+  addressComponents?: { longText?: string; shortText?: string; types?: string[] }[];
   location?: { latitude: number; longitude: number };
   nationalPhoneNumber?: string;
   internationalPhoneNumber?: string;
@@ -105,7 +106,7 @@ function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: num
 
 function mapPlace(p: GPlace, center: { lat: number; lng: number }): PlaceResult {
   const comp = (type: string, short = false) => {
-    const c = p.addressComponents?.find((x) => x.types.includes(type));
+    const c = p.addressComponents?.find((x) => x?.types?.includes(type));
     return c ? (short ? c.shortText : c.longText) : undefined;
   };
   const lat = p.location?.latitude;
@@ -172,6 +173,7 @@ export async function searchPlaces(key: string, input: {
 
   // Text Search only *biases* toward the circle; enforce the radius the admin chose.
   const results = (data.places ?? [])
+    .filter((p) => p?.id)
     .map((p) => mapPlace(p, input.center))
     .filter((r) => r.distanceKm == null || r.distanceKm <= input.radiusKm)
     .filter((r) => r.businessStatus !== "CLOSED_PERMANENTLY");
