@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { Ban, Eye, KeyRound, MoreHorizontal, Search, SlidersHorizontal, UserCheck, UserPlus, Users } from "lucide-react";
+import { Ban, Building2, Crown, Eye, KeyRound, MoreHorizontal, Search, SlidersHorizontal, UserCheck, UserMinus, UserPlus, Users } from "lucide-react";
 import { PageHeader } from "@/components/common/page-header";
 import { Panel } from "@/components/common/card-section";
 import { SimpleSelect } from "@/components/common/simple-select";
@@ -14,16 +14,29 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AddUserDialog, CredentialModeBadge, EditFeaturesDialog, FeatureChips, ResetPasswordDialog, RoleBadge, UserStatusBadge, useUpdateUser } from "@/components/users/user-admin";
+import {
+  AddUserDialog,
+  CredentialModeBadge,
+  EditFeaturesDialog,
+  FeatureChips,
+  ResetPasswordDialog,
+  RoleBadge,
+  UserStatusBadge,
+  useCompanies,
+  useUpdateUser,
+} from "@/components/users/user-admin";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api-client";
 import type { UserRow } from "@/lib/types";
 
 export function UsersView() {
-  const { me } = useMe();
+  const { me, isSuperAdmin } = useMe();
   const router = useRouter();
+  const params = useSearchParams();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [company, setCompany] = useState(params.get("company") ?? "");
+  const companies = useCompanies(isSuperAdmin);
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [resetting, setResetting] = useState<UserRow | null>(null);
@@ -35,25 +48,38 @@ export function UsersView() {
     return (data ?? []).filter(
       (u) =>
         (!needle || u.name.toLowerCase().includes(needle) || u.email.toLowerCase().includes(needle)) &&
-        (!status || (status === "active" ? u.active : !u.active)),
+        (!status || (status === "active" ? u.active : !u.active)) &&
+        (!company || u.company?._id === company),
     );
-  }, [data, q, status]);
+  }, [data, q, status, company]);
 
   const counts = useMemo(() => {
-    const users = (data ?? []).filter((u) => u.role === "USER");
+    const users = (data ?? []).filter((u) => u.role !== "SUPER_ADMIN" && u._id !== me?.id && (!company || u.company?._id === company));
     return { total: users.length, active: users.filter((u) => u.active).length, blocked: users.filter((u) => !u.active).length };
-  }, [data]);
+  }, [data, company, me?.id]);
 
   const block = (u: UserRow) => {
     if (u.active && !confirm(`Block ${u.name}? They'll be signed out immediately and can't sign in until you unblock them.`)) return;
     update.mutate({ id: u._id, body: { active: !u.active } });
   };
+  const setRole = (u: UserRow, role: "COMPANY_ADMIN" | "USER") => {
+    const msg =
+      role === "COMPANY_ADMIN"
+        ? `Make ${u.name} the Company Admin of ${u.company?.name ?? "their company"}? They'll be able to manage its users and keys.`
+        : `Change ${u.name} to a regular User? ${u.company?.name ?? "The company"} will have no Company Admin until you pick one.`;
+    if (confirm(msg)) update.mutate({ id: u._id, body: { role } });
+  };
+  const companyHasAdmin = (id?: string) => (data ?? []).some((x) => x.role === "COMPANY_ADMIN" && x.company?._id === id);
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Users"
-        description="Add users, choose which features each one can use, and block or unblock access."
+        description={
+          isSuperAdmin
+            ? "Everyone on the platform. Add users to a company, pick each company's admin, and block or unblock access."
+            : `People in ${me?.companyName ?? "your company"}. Add users, choose which features each one can use, and block or unblock access.`
+        }
         actions={
           <Button size="lg" onClick={() => setAddOpen(true)}>
             <UserPlus /> Add user
@@ -88,6 +114,17 @@ export function UsersView() {
           </div>
         }
         actions={
+          <div className="flex gap-2">
+          {isSuperAdmin && (
+            <SimpleSelect
+              className="h-9 w-52"
+              value={company}
+              onChange={setCompany}
+              placeholder="All companies"
+              aria-label="Company"
+              options={[{ value: "", label: "All companies" }, ...(companies.data ?? []).map((c) => ({ value: c._id, label: c.name }))]}
+            />
+          )}
           <SimpleSelect
             className="h-9 w-36"
             value={status}
@@ -100,6 +137,7 @@ export function UsersView() {
               { value: "blocked", label: "Blocked" },
             ]}
           />
+          </div>
         }
       >
         <div className="overflow-x-auto">
@@ -107,6 +145,7 @@ export function UsersView() {
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="pl-4">User</TableHead>
+                {isSuperAdmin && <TableHead>Company</TableHead>}
                 <TableHead>Role</TableHead>
                 <TableHead>Features</TableHead>
                 <TableHead className="text-right">Leads</TableHead>
@@ -119,14 +158,14 @@ export function UsersView() {
               {isLoading &&
                 Array.from({ length: 4 }).map((_, i) => (
                   <TableRow key={i}>
-                    <TableCell colSpan={7} className="px-4">
+                    <TableCell colSpan={isSuperAdmin ? 8 : 7} className="px-4">
                       <Skeleton className="h-9" />
                     </TableCell>
                   </TableRow>
                 ))}
               {!isLoading && !rows.length && (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={isSuperAdmin ? 8 : 7} className="py-10 text-center text-sm text-muted-foreground">
                     {data?.length ? "No users match these filters." : "No users yet."}
                   </TableCell>
                 </TableRow>
@@ -141,6 +180,18 @@ export function UsersView() {
                       </Link>
                       <div className="text-xs text-muted-foreground">{u.email}</div>
                     </TableCell>
+                    {isSuperAdmin && (
+                      <TableCell className="text-sm">
+                        {u.company ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <Building2 className="size-3.5 text-muted-foreground" /> {u.company.name}
+                            {!u.company.active && <span className="text-xs text-rose-700">(blocked)</span>}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Platform</span>
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell>
                       <div className="flex flex-col items-start gap-1">
                         <RoleBadge role={u.role} />
@@ -177,7 +228,17 @@ export function UsersView() {
                           <DropdownMenuItem onClick={() => setResetting(u)}>
                             <KeyRound /> Reset password
                           </DropdownMenuItem>
-                          {!self && (
+                          {isSuperAdmin && u.role === "USER" && u.company && !companyHasAdmin(u.company._id) && (
+                            <DropdownMenuItem onClick={() => setRole(u, "COMPANY_ADMIN")}>
+                              <Crown /> Make Company Admin
+                            </DropdownMenuItem>
+                          )}
+                          {isSuperAdmin && u.role === "COMPANY_ADMIN" && (
+                            <DropdownMenuItem onClick={() => setRole(u, "USER")}>
+                              <UserMinus /> Change to User
+                            </DropdownMenuItem>
+                          )}
+                          {!self && u.role !== "SUPER_ADMIN" && (
                             <>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem variant={u.active ? "destructive" : "default"} onClick={() => block(u)}>
@@ -196,7 +257,7 @@ export function UsersView() {
         </div>
       </Panel>
 
-      <AddUserDialog open={addOpen} onOpenChange={setAddOpen} />
+      <AddUserDialog key={company} open={addOpen} onOpenChange={setAddOpen} companyId={company || undefined} />
       <EditFeaturesDialog user={editing} onOpenChange={(o) => !o && setEditing(null)} />
       <ResetPasswordDialog user={resetting} onOpenChange={(o) => !o && setResetting(null)} />
     </div>

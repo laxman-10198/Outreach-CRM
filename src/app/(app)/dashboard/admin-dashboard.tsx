@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { Ban, ChevronRight, Megaphone, Send, ShieldCheck, Store, UserCheck, UserPlus, Users } from "lucide-react";
+import { Ban, Building2, ChevronRight, Megaphone, Send, ShieldCheck, Store, UserCheck, UserPlus, Users } from "lucide-react";
 import { Panel } from "@/components/common/card-section";
 import { KpiCard } from "@/components/common/kpi-card";
 import { DailyLine } from "@/components/charts/charts";
@@ -19,6 +19,7 @@ type OverviewUser = {
   name: string;
   email: string;
   role: Role;
+  company: string | null;
   active: boolean;
   blockedAt?: string;
   lastLoginAt?: string;
@@ -31,7 +32,8 @@ type Overview = {
     totalUsers: number;
     activeUsers: number;
     blockedUsers: number;
-    superAdmins: number;
+    companies: number | null;
+    activeCompanies: number | null;
     totalLeads: number;
     leadsThisWeek: number;
     campaigns: number;
@@ -44,7 +46,7 @@ type Overview = {
 };
 
 export function AdminDashboard() {
-  const { me } = useMe();
+  const { me, isSuperAdmin } = useMe();
   const [addOpen, setAddOpen] = useState(false);
   const update = useUpdateUser();
   const { data, isLoading } = useQuery({ queryKey: ["admin-overview"], queryFn: () => api.get<Overview>("/api/admin/overview"), refetchInterval: 30_000 });
@@ -55,9 +57,18 @@ export function AdminDashboard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Welcome back{me ? `, ${me.name.split(" ")[0]}` : ""}</h1>
-          <p className="text-sm text-muted-foreground">Your team at a glance: users, access and the leads they&apos;re bringing in.</p>
+          <p className="text-sm text-muted-foreground">
+            {isSuperAdmin
+              ? "The platform at a glance: companies, users and the leads they're bringing in."
+              : `${me?.companyName ?? "Your team"} at a glance: users, access and the leads they're bringing in.`}
+          </p>
         </div>
         <div className="flex gap-2">
+          {isSuperAdmin && (
+            <Link href="/companies" className={buttonVariants({ variant: "outline", size: "lg" })}>
+              <Building2 /> Companies
+            </Link>
+          )}
           <Link href="/users" className={buttonVariants({ variant: "outline", size: "lg" })}>
             <ShieldCheck /> Manage users
           </Link>
@@ -68,7 +79,14 @@ export function AdminDashboard() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
-        <KpiCard icon={Users} value={k?.totalUsers} label="Total Users" tone="blue" loading={isLoading} hint={k?.superAdmins ? `+ ${k.superAdmins} super admin${k.superAdmins > 1 ? "s" : ""}` : undefined} />
+        <KpiCard
+          icon={Users}
+          value={k?.totalUsers}
+          label="Total Users"
+          tone="blue"
+          loading={isLoading}
+          hint={k?.companies != null ? `in ${k.companies} compan${k.companies === 1 ? "y" : "ies"}` : undefined}
+        />
         <KpiCard icon={UserCheck} value={k?.activeUsers} label="Active Users" tone="green" loading={isLoading} />
         <KpiCard icon={Ban} value={k?.blockedUsers} label="Blocked Users" tone="rose" loading={isLoading} />
         <KpiCard icon={Store} value={k?.totalLeads} label="Total Leads" tone="purple" loading={isLoading} hint={k ? `+${k.leadsThisWeek.toLocaleString()} this week` : undefined} />
@@ -141,7 +159,10 @@ export function AdminDashboard() {
                           <Link href={`/users/${u._id}`} className="font-medium hover:text-primary">
                             {u.name}
                           </Link>
-                          <div className="text-xs text-muted-foreground">{u.email}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {u.email}
+                            {isSuperAdmin && u.company && <span> · {u.company}</span>}
+                          </div>
                         </td>
                         <td className="px-2">
                           <UserStatusBadge active={u.active} />

@@ -19,11 +19,13 @@ const templateSchema = new Schema(
     waAccount: { type: Schema.Types.ObjectId, ref: "WhatsappAccount" },
     /** One expression per {{n}} body placeholder, e.g. ["{{business_name}}", "{{city}}"]. */
     bodyParams: [String],
+    /** Owning company; null = a platform template from the Super Admin, usable by every company. */
+    company: { type: Schema.Types.ObjectId, ref: "Company", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
 );
-templateSchema.index({ channel: 1, name: 1 }, { unique: true });
+templateSchema.index({ company: 1, channel: 1, name: 1 }, { unique: true });
 
 export type TemplateDoc = InferSchemaType<typeof templateSchema> & { _id: Types.ObjectId };
 const make = () => model("Template", templateSchema, "templates");

@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Feature, Role } from "@/lib/constants";
 import { requireFeature, requireUser, type SessionUser } from "./auth";
 import { connectDB } from "./db";
-import { badRequest, toErrorResponse } from "./errors";
+import { badRequest, forbidden, toErrorResponse } from "./errors";
 import { rateLimit } from "./rate-limit";
 
 type Params = Record<string, string | string[]>;
@@ -13,8 +13,10 @@ export type Ctx<P extends Params = Record<string, string>> = { req: NextRequest;
 type Opts = {
   /** Minimum role. Defaults to USER (any signed-in, unblocked user). */
   role?: Role;
-  /** Feature(s) the Super Admin must have enabled for this user — any one of them is enough. */
+  /** Feature(s) the Company Admin must have enabled for this user — any one of them is enough. */
   feature?: Feature | Feature[];
+  /** Company work the Super Admin doesn't do (adding leads, senders): refused for them with this message. */
+  notForSuperAdmin?: string;
   /** Per-user limit: requests per window. */
   rateLimit?: { limit: number; windowSec: number; key?: string };
 };
@@ -35,6 +37,7 @@ export function authed<P extends Params = Record<string, string>>(
       await connectDB();
       const user = await requireUser(req, opts.role ?? "USER");
       if (opts.feature) requireFeature(user, opts.feature);
+      if (opts.notForSuperAdmin && user.role === "SUPER_ADMIN") throw forbidden(opts.notForSuperAdmin);
       if (opts.rateLimit) {
         const key = opts.rateLimit.key ?? new URL(req.url).pathname;
         await rateLimit(`${key}:${user.id}`, opts.rateLimit.limit, opts.rateLimit.windowSec);

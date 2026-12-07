@@ -7,9 +7,11 @@ const userSchema = new Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: "USER", required: true },
-    /** Features this user may use. Ignored for Super Admins (they have everything). */
+    /** The company a Company Admin or User belongs to. Empty only for the Super Admin. */
+    company: { type: Schema.Types.ObjectId, ref: "Company", default: null },
+    /** Features this user may use. Ignored for Super Admins and Company Admins (they have everything). */
     features: { type: [{ type: String, enum: FEATURES }], default: [] },
-    /** SHARED: use the Super Admin's keys & sender accounts. OWN: must set up their own in Keys & Credentials. */
+    /** SHARED: use the company's keys & sender accounts. OWN: must set up their own in Keys & Credentials. */
     credentialMode: { type: String, enum: CREDENTIAL_MODES, default: "SHARED" },
     /** false = blocked: can't sign in, existing sessions are rejected. */
     active: { type: Boolean, default: true },
@@ -21,6 +23,11 @@ const userSchema = new Schema(
   },
   { timestamps: true },
 );
+
+// Exactly one Super Admin for the platform, and at most one Company Admin per company — enforced by the database.
+userSchema.index({ role: 1 }, { unique: true, partialFilterExpression: { role: "SUPER_ADMIN" }, name: "one_super_admin" });
+userSchema.index({ company: 1 }, { unique: true, partialFilterExpression: { role: "COMPANY_ADMIN" }, name: "one_admin_per_company" });
+userSchema.index({ company: 1, createdAt: 1 });
 
 export type UserDoc = InferSchemaType<typeof userSchema> & { _id: Types.ObjectId };
 const make = () => model("User", userSchema, "users");

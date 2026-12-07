@@ -58,7 +58,7 @@ export type LeadRow = {
   tags?: string[];
   lastContactedAt?: string;
   createdAt: string;
-  owner?: { _id: string; name: string } | null;
+  owner?: { _id: string; name: string; company?: { _id: string; name: string } | null } | null;
 };
 
 export type ActivityItem = {
@@ -142,6 +142,12 @@ export type EmailAccountRow = {
   shared?: boolean;
   mine?: boolean;
   canManage?: boolean;
+  /** A sender the Company Admin added: they choose which employees may use it. */
+  shareable?: boolean;
+  company?: string | null;
+  /** Only for those who manage it. */
+  access?: "ALL" | "SELECTED";
+  allowedUsers?: string[];
 };
 
 export type WhatsappAccountRow = {
@@ -159,10 +165,19 @@ export type WhatsappAccountRow = {
   shared?: boolean;
   mine?: boolean;
   canManage?: boolean;
+  /** A sender the Company Admin added: they choose which employees may use it. */
+  shareable?: boolean;
+  company?: string | null;
+  /** Only for those who manage it. */
+  access?: "ALL" | "SELECTED";
+  allowedUsers?: string[];
 };
 
 export type TemplateRow = {
   _id: string;
+  /** A platform template from the Super Admin (read-only for companies). */
+  platform?: boolean;
+  canEdit?: boolean;
   name: string;
   channel: Channel;
   category?: string;
@@ -178,7 +193,29 @@ export type TemplateRow = {
   updatedAt: string;
 };
 
-export type Me = { id: string; name: string; email: string; role: Role; features: Feature[]; credentialMode: CredentialMode };
+export type Me = {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  features: Feature[];
+  credentialMode: CredentialMode;
+  company: string | null;
+  companyName: string | null;
+  companyAdminId: string | null;
+};
+
+export type CompanyRow = {
+  _id: string;
+  name: string;
+  active: boolean;
+  blockedAt?: string;
+  createdAt: string;
+  admin: { _id: string; name: string; email: string; active: boolean } | null;
+  users: number;
+  activeUsers: number;
+  stats: { leads: number; campaigns: number; messagesSent: number };
+};
 
 export type UserRow = {
   _id: string;
@@ -187,6 +224,7 @@ export type UserRow = {
   role: Role;
   features: Feature[];
   credentialMode?: CredentialMode;
+  company?: { _id: string; name: string; active: boolean } | null;
   active: boolean;
   blockedAt?: string;
   lastLoginAt?: string;
@@ -197,9 +235,11 @@ export type UserRow = {
 export type CredentialStatusRow = {
   provider: CredentialProvider;
   platform: { set: boolean; hints?: Record<string, string>; updatedAt?: string };
+  /** The company's key (hints only for the Company Admin). */
+  company: { set: boolean; hints?: Record<string, string>; updatedAt?: string };
   mine: { set: boolean; hints?: Record<string, string>; updatedAt?: string };
   /** A legacy value exists in the server's .env file. */
   env: boolean;
   /** Which key requests use right now, or null when the service can't be used. */
-  active: "platform" | "env" | "user" | null;
+  active: "platform" | "env" | "company" | "user" | null;
 };

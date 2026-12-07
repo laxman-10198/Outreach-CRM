@@ -92,7 +92,7 @@ export function TemplatesView() {
                   <p className="mt-1 line-clamp-3 flex-1 text-sm text-muted-foreground">{preview(t.html?.replace(/<[^>]+>/g, " "))}</p>
                   <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
                     <span>Updated {formatDistanceToNow(new Date(t.updatedAt), { addSuffix: true })}</span>
-                    {manage && (
+                    {manage && t.canEdit !== false ? (
                       <span className="flex gap-1">
                         <Button size="icon-sm" variant="ghost" aria-label="Edit" onClick={() => setEditing(t)}>
                           <Pencil />
@@ -101,6 +101,8 @@ export function TemplatesView() {
                           <Trash2 />
                         </Button>
                       </span>
+                    ) : (
+                      t.platform && <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700">Platform template</span>
                     )}
                   </div>
                 </article>
@@ -130,7 +132,7 @@ export function TemplatesView() {
                     <span>
                       {t.waCategory} · {t.bodyParams?.length ?? 0} variable(s)
                     </span>
-                    {manage && !!t.bodyParams?.length && (
+                    {manage && t.canEdit !== false && !!t.bodyParams?.length && (
                       <Button size="sm" variant="outline" onClick={() => setMapping(t)}>
                         Map variables
                       </Button>

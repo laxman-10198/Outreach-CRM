@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
-import { ArrowLeft, Ban, CalendarClock, KeyRound, Megaphone, Send, SlidersHorizontal, Store, UserCheck } from "lucide-react";
+import { ArrowLeft, Ban, Building2, CalendarClock, Crown, KeyRound, Megaphone, Send, SlidersHorizontal, Store, UserCheck, UserMinus } from "lucide-react";
 import { LeadStatusBadge } from "@/components/common/badges";
 import { Panel } from "@/components/common/card-section";
 import { KpiCard } from "@/components/common/kpi-card";
@@ -27,14 +27,14 @@ type Dashboard = { statusBreakdown: Record<string, number>; followUpsDue: { _id:
 
 export function UserDetail() {
   const { id } = useParams<{ id: string }>();
-  const { me } = useMe();
+  const { me, isSuperAdmin } = useMe();
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(false);
   const [resetting, setResetting] = useState(false);
   const update = useUpdateUser();
 
   const user = useQuery({ queryKey: ["user", id], queryFn: () => api.get<{ user: Detail }>(`/api/users/${id}`).then((r) => r.user) });
-  // The normal APIs, narrowed to this user with ?user=<id> (only honoured for Super Admins).
+  // The normal APIs, narrowed to this user with ?user=<id> (honoured for admins, within what they may see).
   const leads = useQuery({
     queryKey: ["user", id, "leads", page],
     queryFn: () => api.get<Paginated<LeadRow>>(`/api/leads${qs({ user: id, page, pageSize: 10 })}`),
@@ -60,6 +60,14 @@ export function UserDetail() {
     if (u.active && !confirm(`Block ${u.name}? They'll be signed out immediately and can't sign in until you unblock them.`)) return;
     update.mutate({ id: u._id, body: { active: !u.active } });
   };
+  const canBlock = !self && u.role !== "SUPER_ADMIN" && (isSuperAdmin || u.role === "USER");
+  const setRole = (role: "COMPANY_ADMIN" | "USER") => {
+    const msg =
+      role === "COMPANY_ADMIN"
+        ? `Make ${u.name} the Company Admin of ${u.company?.name ?? "their company"}? They'll be able to manage its users and keys.`
+        : `Change ${u.name} to a regular User? ${u.company?.name ?? "The company"} will have no Company Admin until you pick one.`;
+    if (confirm(msg)) update.mutate({ id: u._id, body: { role } });
+  };
 
   return (
     <div className="space-y-5">
@@ -78,6 +86,18 @@ export function UserDetail() {
                 <span>{u.email}</span>
                 <RoleBadge role={u.role} />
                 <UserStatusBadge active={u.active} />
+                {u.company && (
+                  <span className="inline-flex items-center gap-1">
+                    <Building2 className="size-3.5" />
+                    {isSuperAdmin ? (
+                      <Link href={`/users?company=${u.company._id}`} className="hover:text-primary hover:underline">
+                        {u.company.name}
+                      </Link>
+                    ) : (
+                      u.company.name
+                    )}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -91,7 +111,17 @@ export function UserDetail() {
           <Button variant="outline" size="lg" onClick={() => setResetting(true)}>
             <KeyRound /> Reset password
           </Button>
-          {!self && (
+          {isSuperAdmin && u.role === "USER" && u.company && (
+            <Button variant="outline" size="lg" disabled={update.isPending} onClick={() => setRole("COMPANY_ADMIN")}>
+              <Crown /> Make Company Admin
+            </Button>
+          )}
+          {isSuperAdmin && u.role === "COMPANY_ADMIN" && (
+            <Button variant="outline" size="lg" disabled={update.isPending} onClick={() => setRole("USER")}>
+              <UserMinus /> Change to User
+            </Button>
+          )}
+          {canBlock && (
             <Button variant={u.active ? "destructive" : "default"} size="lg" disabled={update.isPending} onClick={block}>
               {u.active ? <Ban /> : <UserCheck />} {u.active ? "Block user" : "Unblock user"}
             </Button>
@@ -124,7 +154,7 @@ export function UserDetail() {
               )
             }
           >
-            {u.role === "SUPER_ADMIN" ? (
+            {u.role !== "USER" ? (
               <FeatureChips role={u.role} features={u.features} />
             ) : (
               <ul className="grid gap-1.5 text-sm">
@@ -144,7 +174,7 @@ export function UserDetail() {
 
           {u.role === "USER" && (
             <Panel title="API keys & senders">
-              <p className="mb-3 text-xs text-muted-foreground">Choose whether {u.name.split(" ")[0]} uses your keys and sender accounts, or must set up their own under Keys &amp; Credentials. Applies right away.</p>
+              <p className="mb-3 text-xs text-muted-foreground">Choose whether {u.name.split(" ")[0]} uses the company&apos;s keys and sender accounts, or must set up their own under Keys &amp; Credentials. Applies right away.</p>
               <CredentialModePicker
                 value={u.credentialMode ?? "SHARED"}
                 disabled={update.isPending}

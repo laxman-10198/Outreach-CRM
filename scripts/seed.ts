@@ -1,13 +1,13 @@
 /**
- * Creates the first Super Admin and a starter email template, and migrates
- * older data to the multi-user model (safe to run repeatedly).
- * Usage: npm run seed  (reads SEED_ADMIN_* from .env / .env.local)
+ * Creates the Super Admin and a starter email template, and migrates older data to the
+ * Super Admin → Company Admin → User model (safe to run repeatedly).
+ * Usage: npm run seed  (reads SEED_ADMIN_* and optional SEED_DEFAULT_COMPANY from .env / .env.local)
  */
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDB } from "@/server/lib/db";
 import { FEATURES, type Feature } from "@/lib/constants";
-import { Activity, Campaign, CampaignMessage, FollowUp, Lead, Template, User } from "@/server/models";
+import { Activity, Campaign, CampaignMessage, Company, FollowUp, Lead, Template, User } from "@/server/models";
 
 /** Old 5-role model → Super Admin + Users with features matching what they could do before. */
 const LEGACY_FEATURES: Record<string, Feature[]> = {
@@ -45,6 +45,49 @@ async function backfillOwners(fallbackOwner: mongoose.Types.ObjectId) {
   await Campaign.collection.updateMany({ createdBy: null }, { $set: { createdBy: fallbackOwner } });
 }
 
+/**
+ * There is only one Super Admin. If older data has several, keep `preferEmail` (else the oldest) and
+ * demote the rest to blocked Users, so nothing is deleted without a person deciding to.
+ */
+async function ensureSingleSuperAdmin(preferEmail?: string) {
+  const all = await User.find({ role: "SUPER_ADMIN" }).sort({ createdAt: 1 });
+  if (all.length <= 1) return all[0] ?? null;
+  const keep = all.find((u) => u.email === preferEmail) ?? all[0];
+  for (const extra of all.filter((u) => u.id !== keep.id)) {
+    await User.collection.updateOne(
+      { _id: extra._id },
+      { $set: { role: "USER", features: [], active: false, blockedAt: new Date() }, $inc: { tokenVersion: 1 } },
+    );
+    console.log(`! ${extra.email} was also a Super Admin — demoted to a blocked User (only ${keep.email} stays Super Admin)`);
+  }
+  return keep;
+}
+
+/** Users from before companies existed join one default company (no Company Admin until the Super Admin picks one). */
+async function assignDefaultCompany(name: string, createdBy: mongoose.Types.ObjectId) {
+  const homeless = { role: { $ne: "SUPER_ADMIN" as const }, $or: [{ company: null }, { company: { $exists: false } }] };
+  if (!(await User.collection.findOne(homeless, { projection: { _id: 1 } }))) return;
+  let company = await Company.findOne({ name }).collation({ locale: "en", strength: 2 });
+  if (!company) {
+    company = await Company.create({ name, createdBy });
+    console.log(`✓ Created company "${name}"`);
+  }
+  const r = await User.collection.updateMany(homeless, { $set: { company: company._id } });
+  console.log(`✓ Moved ${r.modifiedCount} user(s) into "${company.name}"`);
+}
+
+/** Templates made by the Super Admin become platform templates; others belong to their creator's company. */
+async function backfillTemplateCompanies() {
+  const loose = await Template.collection.find({ company: { $exists: false } }).project({ createdBy: 1 }).toArray();
+  if (!loose.length) return;
+  const creators = await User.find({ _id: { $in: loose.map((t) => t.createdBy).filter(Boolean) } }).select("role company").lean();
+  const companyOf = new Map(creators.map((u) => [String(u._id), u.role === "SUPER_ADMIN" ? null : (u.company ?? null)]));
+  for (const t of loose) {
+    await Template.collection.updateOne({ _id: t._id }, { $set: { company: companyOf.get(String(t.createdBy)) ?? null } });
+  }
+  console.log(`✓ Assigned ${loose.length} template(s) to their company (or the platform)`);
+}
+
 async function main() {
   const email = process.env.SEED_ADMIN_EMAIL?.toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
@@ -54,25 +97,35 @@ async function main() {
 
   await connectDB();
   await migrateRoles();
+  await ensureSingleSuperAdmin(process.env.SEED_SUPER_ADMIN_EMAIL?.toLowerCase());
 
   let admin = await User.findOne({ email });
+  // Deploys run this every time: only bootstrap an admin when there is no Super Admin at all,
+  // so an admin account someone deliberately deleted isn't re-created.
+  const existingSuperAdmin = admin ? null : await User.findOne({ role: "SUPER_ADMIN" }).sort({ createdAt: 1 });
   if (admin) {
     console.log(`✓ User ${email} already exists (role ${admin.role}) — left unchanged`);
+  } else if (existingSuperAdmin) {
+    admin = existingSuperAdmin;
+    console.log(`✓ Super Admin ${existingSuperAdmin.email} already exists — not creating ${email}`);
   } else {
     admin = await User.create({ name, email, passwordHash: await bcrypt.hash(password, 12), role: "SUPER_ADMIN" });
     console.log(`✓ Created Super Admin ${email}`);
   }
   const superAdmin = admin.role === "SUPER_ADMIN" ? admin : await User.findOne({ role: "SUPER_ADMIN" }).sort({ createdAt: 1 });
   await backfillOwners((superAdmin ?? admin)._id);
+  await assignDefaultCompany(process.env.SEED_DEFAULT_COMPANY?.trim() || "Laximo Tech Solutions", (superAdmin ?? admin)._id);
+  await backfillTemplateCompanies();
 
   // Unique indexes (and dropping the old one-lead-per-business index) once data is in shape.
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
   console.log("✓ Indexes in sync");
 
   await Template.updateOne(
-    { channel: "EMAIL", name: "Restaurant Introduction" },
+    { company: null, channel: "EMAIL", name: "Restaurant Introduction" },
     {
       $setOnInsert: {
+        company: null,
         channel: "EMAIL",
         name: "Restaurant Introduction",
         category: "Introduction",

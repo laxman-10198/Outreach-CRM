@@ -2,7 +2,7 @@ import { sendEmailSchema } from "@/lib/schemas";
 import { assertCanUseAccount } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, notFound } from "@/server/lib/errors";
-import { canSee } from "@/server/lib/scope";
+import { canSee, templateFilter } from "@/server/lib/scope";
 import { CampaignMessage, Contact, EmailAccount, Lead, Template } from "@/server/models";
 import { enqueueMessage } from "@/server/queue/queues";
 import { logActivity } from "@/server/services/activity.service";
@@ -20,7 +20,7 @@ export const POST = authed({ feature: "email", rateLimit: { limit: 30, windowSec
   const account = await EmailAccount.findById(b.accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active sender account");
   if (b.templateId) {
-    const t = await Template.findById(b.templateId).select("channel").lean();
+    const t = await Template.findOne({ _id: b.templateId, ...templateFilter(user) }).select("channel").lean();
     if (t?.channel !== "EMAIL") throw badRequest("Pick an email template");
   }
 

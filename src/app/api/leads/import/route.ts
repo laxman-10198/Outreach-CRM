@@ -30,7 +30,7 @@ function cellText(v: ExcelJS.CellValue): string {
   return String(v).trim();
 }
 
-export const POST = authed({ feature: "leads", rateLimit: { limit: 5, windowSec: 60 } }, async ({ req, user }) => {
+export const POST = authed({ feature: "leads", notForSuperAdmin: "The Super Admin manages leads but can't add them. Leads are added by each company's team.", rateLimit: { limit: 5, windowSec: 60 } }, async ({ req, user }) => {
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) throw badRequest("Attach a .xlsx or .csv file");

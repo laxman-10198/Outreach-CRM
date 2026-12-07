@@ -26,11 +26,11 @@ type Dashboard = {
 };
 
 export function DashboardView() {
-  const { isSuperAdmin, isLoading, has } = useMe();
+  const { isAdmin, isLoading, has } = useMe();
   if (isLoading) return null;
   return (
     <div className="space-y-10">
-      {isSuperAdmin ? <AdminDashboard /> : <UserDashboard />}
+      {isAdmin ? <AdminDashboard /> : <UserDashboard />}
       {/* Analytics sits right under the dashboard for anyone who has the Analytics feature. */}
       {has("analytics") && (
         <section className="border-t pt-8">
@@ -42,7 +42,7 @@ export function DashboardView() {
 }
 
 function UserDashboard() {
-  const { me, has } = useMe();
+  const { me, has, isSuperAdmin } = useMe();
   const { data, isLoading } = useQuery({ queryKey: ["dashboard"], queryFn: () => api.get<Dashboard>("/api/dashboard"), refetchInterval: 30_000 });
   const k = data?.kpis;
 
@@ -109,12 +109,12 @@ function UserDashboard() {
                 { href: "/lead-search", icon: Search, label: "Find new businesses", feature: "lead_search" },
                 { href: "/campaigns/new", icon: Mail, label: "Create Email Campaign", feature: "campaigns" },
                 { href: "/campaigns/new", icon: MessageCircle, label: "Create WhatsApp Campaign", feature: "campaigns" },
-                { href: "/leads", icon: UserPlus, label: "Add New Lead", feature: "leads" },
-                { href: "/leads", icon: FileUp, label: "Import Leads (CSV / Excel)", feature: "leads" },
+                { href: "/leads", icon: UserPlus, label: "Add New Lead", feature: "leads", adds: true },
+                { href: "/leads", icon: FileUp, label: "Import Leads (CSV / Excel)", feature: "leads", adds: true },
                 { href: "/leads", icon: Download, label: "Export Leads", feature: "leads" },
-              ] satisfies { href: string; icon: typeof Search; label: string; feature: Feature }[]
+              ] satisfies { href: string; icon: typeof Search; label: string; feature: Feature; adds?: boolean }[]
             )
-              .filter((a) => has(a.feature))
+              .filter((a) => has(a.feature) && !(a.adds && isSuperAdmin))
               .map((a) => (
                 <li key={a.label}>
                   <Link href={a.href} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-muted">

@@ -1,4 +1,4 @@
-import { Activity, BarChart3, CalendarClock, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Search, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, BarChart3, Building2, CalendarClock, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Search, Settings, ShieldCheck, Users } from "lucide-react";
 import type { Feature } from "@/lib/constants";
 import type { Me } from "@/lib/types";
 
@@ -7,14 +7,17 @@ type NavItem = {
   label: string;
   icon: typeof Users;
   badge?: "leads" | "followups";
-  /** Hidden unless the Super Admin enabled this feature for the user. */
+  /** Hidden unless the Company Admin enabled this feature for the user. */
   feature?: Feature;
   superAdminOnly?: boolean;
+  /** Super Admin and Company Admins. */
+  adminOnly?: boolean;
 };
 
 export const NAV: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/users", label: "Users", icon: ShieldCheck, superAdminOnly: true },
+  { href: "/companies", label: "Companies", icon: Building2, superAdminOnly: true },
+  { href: "/users", label: "Users", icon: ShieldCheck, adminOnly: true },
   { href: "/lead-search", label: "Lead Search", icon: Search, feature: "lead_search" },
   { href: "/leads", label: "Leads", icon: Users, badge: "leads", feature: "leads" },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone, feature: "campaigns" },
@@ -29,9 +32,14 @@ export const NAV: NavItem[] = [
 ];
 
 export function canUseNavItem(item: NavItem, me: Me | undefined) {
-  if (!me) return !item.feature && !item.superAdminOnly;
-  if (me.role === "SUPER_ADMIN") return true;
+  if (!me) return !item.feature && !item.superAdminOnly && !item.adminOnly;
+  if (me.role === "SUPER_ADMIN") {
+    // Everything except features held back from the Super Admin (Lead Search): their list leaves those out.
+    return item.superAdminOnly || item.adminOnly || !item.feature || me.features.includes(item.feature);
+  }
   if (item.superAdminOnly) return false;
+  if (me.role === "COMPANY_ADMIN") return true;
+  if (item.adminOnly) return false;
   return !item.feature || me.features.includes(item.feature);
 }
 

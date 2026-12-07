@@ -21,16 +21,20 @@ export const LEAD_STATUS_META: Record<LeadStatus, { label: string; className: st
   DO_NOT_CONTACT: { label: "Do not contact", className: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
 
-export const ROLES = ["SUPER_ADMIN", "USER"] as const;
+/**
+ * Super Admin (one for the whole platform) → Company Admin (one per company) → User (a company's employees).
+ */
+export const ROLES = ["SUPER_ADMIN", "COMPANY_ADMIN", "USER"] as const;
 export type Role = (typeof ROLES)[number];
-export const ROLE_RANK: Record<Role, number> = { USER: 1, SUPER_ADMIN: 2 };
+export const ROLE_RANK: Record<Role, number> = { USER: 1, COMPANY_ADMIN: 2, SUPER_ADMIN: 3 };
 export const ROLE_LABEL: Record<Role, string> = {
   SUPER_ADMIN: "Super Admin",
+  COMPANY_ADMIN: "Company Admin",
   USER: "User",
 };
 
 /**
- * Features a Super Admin can switch on per user. Super Admins always have all of them.
+ * Features a Company Admin can switch on per user. Super Admins and Company Admins always have all of them.
  * Dashboard and Settings are always available.
  */
 export const FEATURES = [
@@ -45,6 +49,8 @@ export const FEATURES = [
   "analytics",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
+/** The Super Admin manages every company's leads but doesn't find or add leads themselves. */
+export const SUPER_ADMIN_HIDDEN_FEATURES: readonly Feature[] = ["lead_search"];
 export const FEATURE_META: Record<Feature, { label: string; description: string }> = {
   lead_search: { label: "Lead Search", description: "Search Google Places and add businesses as leads" },
   leads: { label: "Leads", description: "Manage leads: add, edit, import, export, delete" },
@@ -56,7 +62,7 @@ export const FEATURE_META: Record<Feature, { label: string; description: string 
   activity: { label: "Activity", description: "See the activity feed" },
   analytics: { label: "Analytics", description: "See charts and conversion reports" },
 };
-/** Pre-ticked when a Super Admin adds a new user. */
+/** Pre-ticked when a Company Admin adds a new user. */
 export const DEFAULT_FEATURES: Feature[] = ["lead_search", "leads", "follow_ups"];
 
 export const CHANNELS = ["EMAIL", "WHATSAPP"] as const;
@@ -179,13 +185,16 @@ export const TEMPLATE_VARIABLES = [
 
 // ─── Keys & Credentials ────────────────────────────────────────────────────
 
-/** Set per user by the Super Admin: work with the Super Admin's keys & senders, or bring their own. */
+/** Set per user by their Company Admin: work with the company's keys & senders, or bring their own. */
 export const CREDENTIAL_MODES = ["SHARED", "OWN"] as const;
 export type CredentialMode = (typeof CREDENTIAL_MODES)[number];
 export const CREDENTIAL_MODE_META: Record<CredentialMode, { label: string; description: string }> = {
-  SHARED: { label: "Super Admin's keys", description: "Uses the keys and sender accounts you set up. They can still add their own as a fallback." },
+  SHARED: { label: "Company's keys", description: "Uses the keys and sender accounts the company set up. They can still add their own as a fallback." },
   OWN: { label: "Their own keys", description: "Must add their own keys and senders under Keys & Credentials before those services work." },
 };
+
+export const CREDENTIAL_SCOPES = ["PLATFORM", "COMPANY", "USER"] as const;
+export type CredentialScope = (typeof CREDENTIAL_SCOPES)[number];
 
 export const CREDENTIAL_PROVIDERS = ["google_places", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
 export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number];
@@ -200,41 +209,50 @@ export const CREDENTIAL_META: Record<
     fields: CredentialField[];
     /** Feature that needs this key (users only see keys for features they have). */
     feature?: Feature;
-    /** Only the Super Admin can set it — it's a single platform-wide setting (e.g. a webhook secret). */
-    platformOnly?: boolean;
+    /**
+     * PLATFORM: a system service the Super Admin sets once for everyone (e.g. Google Maps / Places).
+     * COMPANY: each company sets its own (Gmail, WhatsApp, email) — there is no platform fallback.
+     */
+    level: "PLATFORM" | "COMPANY";
+    /** COMPANY keys only the Company Admin sets (users can't add their own), e.g. webhook secrets. */
+    companyAdminOnly?: boolean;
     helpUrl?: string;
   }
 > = {
   google_places: {
     label: "Google Places API",
-    description: "Lead Search: business search, location autocomplete and photos.",
+    description: "Lead Search for every company: business search, location autocomplete and photos. Companies don't set this up — the platform provides it.",
     fields: [{ key: "apiKey", label: "API key", secret: true, placeholder: "AIza…" }],
     feature: "lead_search",
+    level: "PLATFORM",
     helpUrl: "https://console.cloud.google.com/google/maps-apis/credentials",
   },
   google_oauth: {
     label: "Google OAuth client (Gmail)",
-    description: "Lets you connect Gmail inboxes as email senders.",
+    description: "Lets your company connect Gmail inboxes as email senders.",
     fields: [
       { key: "clientId", label: "Client ID", secret: false, placeholder: "1234…apps.googleusercontent.com" },
       { key: "clientSecret", label: "Client secret", secret: true, placeholder: "GOCSPX-…" },
     ],
     feature: "email",
+    level: "COMPANY",
     helpUrl: "https://console.cloud.google.com/apis/credentials",
   },
   whatsapp_webhook: {
     label: "WhatsApp webhook",
-    description: "Verifies Meta's delivery, read and reply callbacks.",
+    description: "Verifies Meta's delivery, read and reply callbacks for your company's WhatsApp numbers.",
     fields: [
       { key: "appSecret", label: "Meta app secret", secret: true },
       { key: "verifyToken", label: "Verify token", secret: true, placeholder: "Any random string — paste the same in Meta" },
     ],
-    platformOnly: true,
+    level: "COMPANY",
+    companyAdminOnly: true,
   },
   email_webhook: {
     label: "Email events webhook",
-    description: "Signs delivered / bounced / complaint events from your email provider.",
+    description: "Signs delivered / bounced / complaint events from your company's email provider.",
     fields: [{ key: "secret", label: "Signing secret", secret: true }],
-    platformOnly: true,
+    level: "COMPANY",
+    companyAdminOnly: true,
   },
 };

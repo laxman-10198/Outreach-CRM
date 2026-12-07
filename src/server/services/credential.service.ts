@@ -1,71 +1,103 @@
-import { CREDENTIAL_META, CREDENTIAL_PROVIDERS, type CredentialMode, type CredentialProvider } from "@/lib/constants";
+import { CREDENTIAL_META, CREDENTIAL_PROVIDERS, type CredentialMode, type CredentialProvider, type CredentialScope, type Role } from "@/lib/constants";
 import { hasFeature, isSuperAdmin, normalizeRole, type SessionUser } from "../lib/auth";
 import { decryptJSON, encryptJSON } from "../lib/crypto";
 import { HttpError } from "../lib/errors";
 import { Credential, User } from "../models";
 
 export type CredentialValues = Record<string, string>;
-export type CredentialSource = "platform" | "env" | "user";
+export type CredentialSource = "platform" | "env" | "company" | "user";
 
-/** Legacy .env values — still honoured, ranked just below a platform key saved in the app. */
+/** Legacy .env values for system (PLATFORM) keys — still honoured, ranked just below a key saved in the app. */
 function envValues(provider: CredentialProvider): CredentialValues | null {
   const e = process.env;
   const pick = (v: Record<string, string | undefined>) => (Object.values(v).every(Boolean) ? (v as CredentialValues) : null);
   switch (provider) {
     case "google_places":
       return pick({ apiKey: e.GOOGLE_PLACES_API_KEY });
-    case "google_oauth":
-      return pick({ clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET });
-    case "whatsapp_webhook":
-      return pick({ appSecret: e.WHATSAPP_APP_SECRET, verifyToken: e.WHATSAPP_VERIFY_TOKEN });
-    case "email_webhook":
-      return pick({ secret: e.EMAIL_WEBHOOK_SECRET });
+    default:
+      return null; // company services have no server-wide fallback
   }
 }
 
-async function load(provider: CredentialProvider, scope: "PLATFORM" | "USER", owner: string | null) {
+async function load(provider: CredentialProvider, scope: CredentialScope, owner: string | null) {
   const doc = await Credential.findOne({ provider, scope, owner }).select("+values").lean();
   return doc ? decryptJSON<CredentialValues>(doc.values) : null;
 }
 
-export type KeyUser = { id: string; credentialMode?: CredentialMode | null };
+/** Who a key is being resolved for. A SessionUser fits; so does keyUserById's result (worker). */
+export type KeyUser = {
+  id: string;
+  role?: Role;
+  credentialMode?: CredentialMode | null;
+  company?: string | null;
+};
 
-/** Looks up a user's key mode by id (e.g. the owner of a Gmail account, from the worker). */
+/** Looks up a user's key settings by id (e.g. the owner of a Gmail account, from the worker). */
 export async function keyUserById(id: string | null | undefined): Promise<KeyUser | null> {
   if (!id) return null;
-  const u = await User.findById(id).select("role credentialMode").lean();
+  const u = await User.findById(id).select("role credentialMode company").lean();
   if (!u) return null;
-  return { id, credentialMode: normalizeRole(u.role) === "SUPER_ADMIN" ? "SHARED" : ((u.credentialMode ?? "SHARED") as CredentialMode) };
+  const role = normalizeRole(u.role);
+  return {
+    id,
+    role,
+    credentialMode: role === "USER" ? ((u.credentialMode ?? "SHARED") as CredentialMode) : "SHARED",
+    company: u.company ? String(u.company) : null,
+  };
 }
 
 /**
  * The key a request should use.
- * - User on "Super Admin's keys" (SHARED, the default): Super Admin's key → .env → the user's own key.
- *   So when both have pasted a key, the Super Admin's wins.
- * - User on "Their own keys" (OWN): only the user's own key.
- * - No user (webhooks): the platform key.
+ * - System services (PLATFORM, e.g. Google Places): the Super Admin's key → .env, for everyone.
+ * - Company services (Gmail, WhatsApp, email): never the platform's.
+ *   - Company-Admin-only settings (webhook secrets): the company's key.
+ *   - User on "Their own keys" (OWN): only the user's own key.
+ *   - Company Admin, or user on "Company's keys" (SHARED): company key → the user's own key.
  */
 export async function resolveCredential(provider: CredentialProvider, user?: KeyUser | null) {
-  const own = user?.credentialMode === "OWN" && !CREDENTIAL_META[provider].platformOnly;
-  if (!own) {
-    const platform = await load(provider, "PLATFORM", null);
-    if (platform) return { values: platform, source: "platform" as CredentialSource };
+  const meta = CREDENTIAL_META[provider];
+  if (meta.level === "PLATFORM") {
+    const saved = await load(provider, "PLATFORM", null);
+    if (saved) return { values: saved, source: "platform" as CredentialSource };
     const fromEnv = envValues(provider);
-    if (fromEnv) return { values: fromEnv, source: "env" as CredentialSource };
+    return fromEnv ? { values: fromEnv, source: "env" as CredentialSource } : null;
   }
-  if (user && !CREDENTIAL_META[provider].platformOnly) {
-    const mine = await load(provider, "USER", user.id);
-    if (mine) return { values: mine, source: "user" as CredentialSource };
+  if (!user || user.role === "SUPER_ADMIN") return null;
+
+  const own = user.role === "USER" && user.credentialMode === "OWN";
+  if ((!own || meta.companyAdminOnly) && user.company) {
+    const company = await load(provider, "COMPANY", user.company);
+    if (company) return { values: company, source: "company" as CredentialSource };
   }
-  return null;
+  if (meta.companyAdminOnly) return null;
+  const mine = await load(provider, "USER", user.id);
+  return mine ? { values: mine, source: "user" as CredentialSource } : null;
+}
+
+/** Every company's saved values for a company service — for matching an incoming webhook to the company that signed it. */
+export async function companyCredentials(provider: CredentialProvider) {
+  const docs = await Credential.find({ provider, scope: "COMPANY" }).select("+values owner").lean();
+  return docs.map((d) => ({ company: String(d.owner), values: decryptJSON<CredentialValues>(d.values) }));
 }
 
 /** Like resolveCredential, but throws a friendly error pointing at the Keys & Credentials page. */
 export async function requireCredential(provider: CredentialProvider, user?: KeyUser | null) {
   const c = await resolveCredential(provider, user);
   if (!c) {
-    const who = user?.credentialMode === "OWN" ? "Add your own key" : "Ask your Super Admin to add one, or add your own key";
-    throw new HttpError(412, `${CREDENTIAL_META[provider].label} isn't set up yet. ${who} under Keys & Credentials to use this service.`, {
+    const meta = CREDENTIAL_META[provider];
+    if (meta.level === "PLATFORM") {
+      const who = user?.role === "SUPER_ADMIN" ? "Add it" : "Ask the Super Admin to add it";
+      throw new HttpError(412, `${meta.label} isn't set up on the platform yet. ${who} under Keys & Credentials.`, { code: "credential_missing", provider });
+    }
+    const who =
+      user?.role === "COMPANY_ADMIN"
+        ? "Add your company's key"
+        : meta.companyAdminOnly
+          ? "Ask your Company Admin to add it"
+          : user?.credentialMode === "OWN"
+            ? "Add your own key"
+            : "Ask your Company Admin to add one, or add your own key";
+    throw new HttpError(412, `${meta.label} isn't set up yet. ${who} under Keys & Credentials to use this service.`, {
       code: "credential_missing",
       provider,
     });
@@ -78,40 +110,74 @@ function mask(v: string) {
   return `${v.slice(0, 4)}••••${v.slice(-4)}`;
 }
 
-/** Providers this user may see on the Keys & Credentials page. */
+/** Providers this user may see on the Keys & Credentials page: system keys for the Super Admin, company services for companies. */
 export function visibleProviders(user: SessionUser) {
-  if (isSuperAdmin(user)) return [...CREDENTIAL_PROVIDERS];
+  if (isSuperAdmin(user)) return CREDENTIAL_PROVIDERS.filter((p) => CREDENTIAL_META[p].level === "PLATFORM");
   return CREDENTIAL_PROVIDERS.filter((p) => {
     const m = CREDENTIAL_META[p];
-    return !m.platformOnly && (!m.feature || hasFeature(user, m.feature));
+    if (m.level !== "COMPANY") return false;
+    if (m.companyAdminOnly && user.role !== "COMPANY_ADMIN") return false;
+    return !m.feature || hasFeature(user, m.feature);
   });
 }
 
 /** Status only — masked hints, never values. */
 export async function credentialStatus(user: SessionUser) {
   const providers = visibleProviders(user);
-  const docs = await Credential.find({
-    provider: { $in: providers },
-    $or: [{ scope: "PLATFORM" }, { scope: "USER", owner: user.id }],
-  }).lean();
+  const or: Record<string, unknown>[] = [{ scope: "PLATFORM" }, { scope: "USER", owner: user.id }];
+  if (user.company) or.push({ scope: "COMPANY", owner: user.company });
+  const docs = await Credential.find({ provider: { $in: providers }, $or: or }).lean();
+  const sa = isSuperAdmin(user);
+  const own = user.role === "USER" && user.credentialMode === "OWN";
+  const summary = (d: (typeof docs)[number] | undefined, withHints: boolean) =>
+    d ? { set: true, ...(withHints ? { hints: Object.fromEntries(d.hints ? Object.entries(d.hints) : []), updatedAt: d.updatedAt } : {}) } : { set: false };
+
   return providers.map((provider) => {
-    const platform = docs.find((d) => d.provider === provider && d.scope === "PLATFORM");
-    const mine = docs.find((d) => d.provider === provider && d.scope === "USER");
-    const env = Boolean(envValues(provider));
-    const own = user.credentialMode === "OWN" && !CREDENTIAL_META[provider].platformOnly;
-    const active: CredentialSource | null =
-      !own && platform ? "platform" : !own && env ? "env" : mine && !CREDENTIAL_META[provider].platformOnly ? "user" : null;
-    const summary = (d?: typeof platform) =>
-      d ? { set: true, hints: Object.fromEntries(d.hints ? Object.entries(d.hints) : []), updatedAt: d.updatedAt } : { set: false };
-    // Users on their own keys don't see the Super Admin's key details at all.
-    return { provider, platform: own ? { set: false } : summary(platform), mine: summary(mine), env: own ? false : env, active };
+    const find = (scope: CredentialScope) => docs.find((d) => d.provider === provider && d.scope === scope);
+    if (CREDENTIAL_META[provider].level === "PLATFORM") {
+      const platformDoc = find("PLATFORM");
+      const env = Boolean(envValues(provider));
+      return {
+        provider,
+        platform: summary(platformDoc, sa),
+        company: { set: false },
+        mine: { set: false },
+        env,
+        active: (platformDoc ? "platform" : env ? "env" : null) as CredentialSource | null,
+      };
+    }
+    const companyDoc = own ? undefined : find("COMPANY");
+    const mineDoc = find("USER");
+    return {
+      provider,
+      platform: { set: false },
+      company: summary(companyDoc, user.role === "COMPANY_ADMIN"),
+      mine: summary(mineDoc, true),
+      env: false,
+      active: (companyDoc ? "company" : mineDoc ? "user" : null) as CredentialSource | null,
+    };
   });
 }
 
-export async function saveCredential(provider: CredentialProvider, scope: "PLATFORM" | "USER", user: SessionUser, input: CredentialValues) {
+/** Where a key is saved: the platform (Super Admin), the user's company (Company Admin) or the user themselves. */
+function ownerFor(scope: CredentialScope, user: SessionUser) {
+  if (scope === "PLATFORM") {
+    if (!isSuperAdmin(user)) throw new HttpError(403, "Only the Super Admin can set platform keys");
+    return null;
+  }
+  if (scope === "COMPANY") {
+    if (user.role !== "COMPANY_ADMIN" || !user.company) throw new HttpError(403, "Only your Company Admin can set company keys");
+    return user.company;
+  }
+  return user.id;
+}
+
+export async function saveCredential(provider: CredentialProvider, scope: CredentialScope, user: SessionUser, input: CredentialValues) {
   const meta = CREDENTIAL_META[provider];
-  if (scope === "USER" && meta.platformOnly) throw new HttpError(403, "Only the Super Admin can set this key");
-  const owner = scope === "USER" ? user.id : null;
+  if (meta.level === "PLATFORM" && scope !== "PLATFORM") throw new HttpError(403, "Only the Super Admin can set this key");
+  if (meta.level === "COMPANY" && scope === "PLATFORM") throw new HttpError(400, "Each company sets this key itself");
+  if (meta.companyAdminOnly && scope !== "COMPANY") throw new HttpError(403, "Only your Company Admin can set this key");
+  const owner = ownerFor(scope, user);
 
   // Blank secret fields keep their saved value, so a key can be partly updated without re-pasting the secret.
   const existing = await load(provider, scope, owner);
@@ -130,7 +196,7 @@ export async function saveCredential(provider: CredentialProvider, scope: "PLATF
   );
 }
 
-export async function deleteCredential(provider: CredentialProvider, scope: "PLATFORM" | "USER", user: SessionUser) {
-  const res = await Credential.deleteOne({ provider, scope, owner: scope === "USER" ? user.id : null });
+export async function deleteCredential(provider: CredentialProvider, scope: CredentialScope, user: SessionUser) {
+  const res = await Credential.deleteOne({ provider, scope, owner: ownerFor(scope, user) });
   return res.deletedCount > 0;
 }

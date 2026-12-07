@@ -1,6 +1,7 @@
 import { authed } from "@/server/lib/api";
 import { assertCanUseAccount } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
+import { templateCompany } from "@/server/lib/scope";
 import { Template, WhatsappAccount } from "@/server/models";
 import { fetchMetaTemplates } from "@/server/services/whatsapp.service";
 import { countWhatsappParams } from "@/server/services/template.service";
@@ -9,16 +10,17 @@ import { countWhatsappParams } from "@/server/services/template.service";
 export const POST = authed<{ id: string }>({ feature: ["templates", "whatsapp", "campaigns"], rateLimit: { limit: 6, windowSec: 60 } }, async ({ req, user, params }) => {
   await assertCanUseAccount(user, WhatsappAccount, params.id);
   const remote = await fetchMetaTemplates(params.id);
+  const company = templateCompany(user); // synced into the company of whoever syncs (the platform for the Super Admin)
   let upserted = 0;
   for (const t of remote) {
     const name = `${t.name} (${t.language})`;
-    const existing = await Template.findOne({ channel: "WHATSAPP", name }).select("bodyParams").lean();
+    const existing = await Template.findOne({ company, channel: "WHATSAPP", name }).select("bodyParams").lean();
     const paramCount = countWhatsappParams(t.components);
     // Keep the admin's variable mapping; default new params to sensible fields.
     const defaults = ["{{business_name}}", "{{city}}", "{{category}}", "{{sender_name}}"];
     const bodyParams = existing?.bodyParams?.length === paramCount ? existing.bodyParams : Array.from({ length: paramCount }, (_, i) => defaults[i] ?? "");
     await Template.updateOne(
-      { channel: "WHATSAPP", name },
+      { company, channel: "WHATSAPP", name },
       {
         $set: { waName: t.name, waLanguage: t.language, waStatus: t.status, waCategory: t.category, waComponents: t.components, waAccount: params.id, category: t.category, bodyParams },
         $setOnInsert: { createdBy: user.id },

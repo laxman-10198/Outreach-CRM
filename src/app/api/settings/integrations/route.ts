@@ -1,23 +1,22 @@
 import { authed } from "@/server/lib/api";
+import { isSuperAdmin } from "@/server/lib/auth";
 import { env } from "@/server/lib/env";
 import { resolveCredential } from "@/server/services/credential.service";
 
-/** Booleans only — which integrations are configured (platform keys or .env). Secrets never leave the server. */
-export const GET = authed({ role: "SUPER_ADMIN" }, async () => {
-  const [places, oauth, wa, email] = await Promise.all(
-    (["google_places", "google_oauth", "whatsapp_webhook", "email_webhook"] as const).map((p) => resolveCredential(p)),
-  );
+/**
+ * Super Admin: which system services are configured (booleans only — secrets never leave the server).
+ * Company Admin: the URLs to register in their own Google / Meta / email provider settings.
+ */
+export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ user }) => {
+  const webhookUrls = {
+    whatsapp: `${env().APP_URL}/api/webhooks/whatsapp`,
+    email: `${env().APP_URL}/api/webhooks/email`,
+    gmailRedirect: env().GOOGLE_OAUTH_REDIRECT_URI || `${env().APP_URL}/api/email-accounts/gmail/callback`,
+  };
+  if (!isSuperAdmin(user)) return { webhookUrls };
   return {
-    googlePlaces: Boolean(places),
-    gmailOAuth: Boolean(oauth),
-    whatsappWebhook: Boolean(wa),
-    emailWebhook: Boolean(email),
+    googlePlaces: Boolean(await resolveCredential("google_places")),
     emailEnrichment: env().ENABLE_EMAIL_ENRICHMENT,
     gmailReplyTracking: env().GMAIL_REPLY_TRACKING,
-    webhookUrls: {
-      whatsapp: `${env().APP_URL}/api/webhooks/whatsapp`,
-      email: `${env().APP_URL}/api/webhooks/email`,
-      gmailRedirect: env().GOOGLE_OAUTH_REDIRECT_URI || `${env().APP_URL}/api/email-accounts/gmail/callback`,
-    },
   };
 });

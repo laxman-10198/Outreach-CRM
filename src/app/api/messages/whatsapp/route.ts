@@ -2,7 +2,7 @@ import { sendWhatsappSchema } from "@/lib/schemas";
 import { assertCanUseAccount } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, notFound } from "@/server/lib/errors";
-import { canSee } from "@/server/lib/scope";
+import { canSee, templateFilter } from "@/server/lib/scope";
 import { CampaignMessage, Contact, Lead, Template, WhatsappAccount } from "@/server/models";
 import { enqueueMessage } from "@/server/queue/queues";
 import { logActivity } from "@/server/services/activity.service";
@@ -19,7 +19,7 @@ export const POST = authed({ feature: "whatsapp", rateLimit: { limit: 30, window
   const account = await WhatsappAccount.findById(b.accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active WhatsApp number");
   if (b.templateId) {
-    const t = await Template.findById(b.templateId).select("channel waStatus").lean();
+    const t = await Template.findOne({ _id: b.templateId, ...templateFilter(user) }).select("channel waStatus").lean();
     if (t?.channel !== "WHATSAPP" || t.waStatus !== "APPROVED") throw badRequest("Pick an approved WhatsApp template");
   } else {
     const windowOpen = contact?.lastInboundWhatsAppAt && Date.now() - contact.lastInboundWhatsAppAt.getTime() < 24 * 3600_000;

@@ -5,7 +5,7 @@ import type { CampaignStats } from "@/lib/types";
 import { Activity, Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, WhatsappAccount } from "../models";
 import type { SessionUser } from "../lib/auth";
 import { badRequest, conflict, notFound } from "../lib/errors";
-import { ownerFilter } from "../lib/scope";
+import { ownerFilter, templateFilter } from "../lib/scope";
 import { campaignQueue, enqueueCampaignTick, removeJob } from "../queue/queues";
 import { buildLeadQuery } from "./lead.service";
 import { nextUtcMidnight, releaseQuota, reserveQuota } from "./quota.service";
@@ -15,7 +15,7 @@ const MAX_RECIPIENTS = 10_000;
 
 export async function createCampaign(input: CampaignCreateInput, user: SessionUser) {
   const userId = user.id;
-  const template = await Template.findById(input.templateId).lean();
+  const template = await Template.findOne({ _id: input.templateId, ...templateFilter(user) }).lean();
   if (!template || template.channel !== input.channel) throw badRequest("Pick a template for this channel");
   if (input.channel === "WHATSAPP" && template.waStatus !== "APPROVED") throw badRequest("Only Meta-approved WhatsApp templates can be used in campaigns");
 
@@ -32,7 +32,7 @@ export async function createCampaign(input: CampaignCreateInput, user: SessionUs
       : buildLeadQuery(input.recipients.filter);
   // Never include do-not-contact leads, and only leads reachable on this channel.
   const reachable = input.channel === "EMAIL" ? { email: { $exists: true, $nin: [null, ""] } } : { phone: { $exists: true, $nin: [null, ""] } };
-  // Users can only target their own leads; a Super Admin may target anyone's.
+  // Users can only target their own leads; a Company Admin their company's; the Super Admin anyone's.
   const leads = await Lead.find({ $and: [leadQuery, ownerFilter(user), { status: { $ne: "DO_NOT_CONTACT" } }, reachable] })
     .select("_id owner")
     .limit(MAX_RECIPIENTS + 1)

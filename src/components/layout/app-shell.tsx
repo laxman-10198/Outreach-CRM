@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Hides pages for features the Super Admin hasn't enabled. The API enforces the same rules. */
+/** Hides pages for features the Company Admin hasn't enabled. The API enforces the same rules. */
 function AccessGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { me, isLoading } = useMe();
@@ -55,7 +55,7 @@ function AccessGuard({ children }: { children: React.ReactNode }) {
         <Lock className="size-5" />
       </span>
       <h1 className="text-lg font-semibold text-slate-900">You don&apos;t have access to this page</h1>
-      <p className="mt-1 text-sm text-muted-foreground">This feature isn&apos;t enabled for your account. Ask your Super Admin to turn it on.</p>
+      <p className="mt-1 text-sm text-muted-foreground">This feature isn&apos;t enabled for your account. Ask your Company Admin to turn it on.</p>
       <Link href="/dashboard" className={buttonVariants({ className: "mt-5" })}>
         Go to dashboard
       </Link>

@@ -3,7 +3,7 @@ import { exportSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { badRequest } from "@/server/lib/errors";
-import { ownerFilter } from "@/server/lib/scope";
+import { requestOwnerFilter } from "@/server/lib/scope";
 import { buildLeadQuery } from "@/server/services/lead.service";
 import { fileResponse, leadExportRows, toCsv, toXlsx } from "@/server/services/export.service";
 
@@ -17,7 +17,7 @@ export const POST = authed({ feature: "leads", rateLimit: { limit: 10, windowSec
   } else if (scope === "filtered") {
     query = buildLeadQuery(filter ?? {});
   }
-  const rows = await leadExportRows({ ...query, ...ownerFilter(user) });
+  const rows = await leadExportRows({ ...query, ...(await requestOwnerFilter(user, req)) });
   await audit(req, user.id, "leads.export", "lead", undefined, { scope, format, rows: rows.length });
   const buf = format === "csv" ? toCsv(rows) : await toXlsx(rows);
   return fileResponse(buf, format, `leads-${scope}`);

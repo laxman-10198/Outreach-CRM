@@ -18,12 +18,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useMe } from "@/hooks/use-me";
 import { OwnerTag } from "@/components/common/owner-tag";
+import { AccountAccessButton } from "@/components/common/account-access";
 import { useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { whatsappAccountSchema } from "@/lib/schemas";
 
 export function WhatsappView() {
-  const { has, isSuperAdmin } = useMe();
+  const { has, isAdmin, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
   const [open, setOpen] = useState(false);
@@ -50,7 +51,7 @@ export function WhatsappView() {
         title="WhatsApp"
         description="Official WhatsApp Cloud API: approved templates, delivery and read receipts, and reply tracking."
         actions={
-          has("whatsapp") && (
+          has("whatsapp") && !isSuperAdmin && (
             <Button size="lg" className="bg-green-600 hover:bg-green-600/90" onClick={() => setOpen(true)}>
               <Plus /> Add number
             </Button>
@@ -75,7 +76,7 @@ export function WhatsappView() {
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-slate-900">
                     {a.name} {a.displayPhone && <span className="font-normal text-muted-foreground">· {a.displayPhone}</span>}{" "}
-                    <OwnerTag shared={a.shared} mine={a.mine} superAdmin={isSuperAdmin} />
+                    <OwnerTag shared={a.shared} mine={a.mine} admin={isAdmin} />
                   </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     Phone ID {a.phoneNumberId} · WABA {a.wabaId}
@@ -92,6 +93,7 @@ export function WhatsappView() {
                 )}
                 {a.canManage && (
                   <>
+                    {a.shareable && isAdmin && <AccountAccessButton kind="whatsapp" account={a} label={a.displayPhone ? `${a.name} (${a.displayPhone})` : a.name} />}
                     <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
                     <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.name}?`) && remove.mutate(a._id)}>
                       <Trash2 />

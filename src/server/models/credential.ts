@@ -1,16 +1,18 @@
 import { Schema, model, models, type InferSchemaType, type Types } from "mongoose";
-import { CREDENTIAL_PROVIDERS } from "@/lib/constants";
+import { CREDENTIAL_PROVIDERS, CREDENTIAL_SCOPES } from "@/lib/constants";
 
 /**
  * API keys set from the "Keys & Credentials" page.
- * PLATFORM keys are set by the Super Admin and apply to everyone; USER keys are a user's own and are
- * only used when no platform key exists.
+ * - PLATFORM: set by the Super Admin; used by the platform itself and by companies allowed to use platform keys.
+ * - COMPANY: set by a Company Admin for their company (`owner` is the company id).
+ * - USER: a user's own key (`owner` is the user id).
  */
 const credentialSchema = new Schema(
   {
     provider: { type: String, enum: CREDENTIAL_PROVIDERS, required: true },
-    scope: { type: String, enum: ["PLATFORM", "USER"], required: true },
-    owner: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    scope: { type: String, enum: CREDENTIAL_SCOPES, required: true },
+    /** Company id for COMPANY keys, user id for USER keys, null for PLATFORM. */
+    owner: { type: Schema.Types.ObjectId, default: null },
     /** AES-256-GCM encrypted JSON of the field values. Never returned by the API. */
     values: { type: String, required: true, select: false },
     /** Masked preview per field, e.g. { apiKey: "AIza••••x9Kq" }. */

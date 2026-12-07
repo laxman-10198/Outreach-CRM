@@ -11,8 +11,9 @@ export async function handleWhatsappStatus(s: {
   status: "sent" | "delivered" | "read" | "failed" | string;
   timestamp?: string;
   errors?: { code?: number; title?: string; message?: string; error_data?: { details?: string } }[];
-}) {
+}, owners?: Set<string>) {
   const msg = await CampaignMessage.findOne({ providerMessageId: s.id, channel: "WHATSAPP" }).lean();
+  if (msg && owners && !owners.has(String(msg.owner ?? msg.createdBy))) return; // another company's message
   if (!msg) return;
   const at = s.timestamp ? new Date(Number(s.timestamp) * 1000) : new Date();
 
@@ -45,15 +46,27 @@ export async function handleWhatsappStatus(s: {
 
 const STOP_WORDS = /^\s*(stop|unsubscribe|opt[\s-]?out|cancel|no more)\s*$/i;
 
-export async function handleWhatsappInbound(m: { from: string; id: string; timestamp?: string; type: string; text?: { body?: string }; button?: { text?: string } }) {
+/** `owners`: only leads owned by these users (the company whose number received the reply). */
+export async function handleWhatsappInbound(
+  m: { from: string; id: string; timestamp?: string; type: string; text?: { body?: string }; button?: { text?: string } },
+  owners?: Set<string>,
+) {
   const phone = normalizePhone(`+${m.from}`);
   if (!phone) return;
   const at = m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date();
   const body = m.text?.body ?? m.button?.text ?? `[${m.type}]`;
 
-  const contacts = await Contact.find({ normalizedPhone: phone }).lean();
-  if (!contacts.length) return; // a number we never contacted / not in the CRM
-  await Contact.updateMany({ normalizedPhone: phone }, { $set: { lastInboundWhatsAppAt: at } });
+  let contacts = await Contact.find({ normalizedPhone: phone }).lean();
+  if (owners && contacts.length) {
+    const theirs = new Set(
+      (await Lead.find({ _id: { $in: contacts.map((c) => c.lead) } }).select("owner").lean())
+        .filter((l) => owners.has(String(l.owner)))
+        .map((l) => String(l._id)),
+    );
+    contacts = contacts.filter((c) => theirs.has(String(c.lead)));
+  }
+  if (!contacts.length) return; // a number we never contacted / not in this company's CRM
+  await Contact.updateMany({ _id: { $in: contacts.map((c) => c._id) } }, { $set: { lastInboundWhatsAppAt: at } });
 
   // Several users may have the same business as a lead. Log the reply only on the leads we actually messaged
   // (falling back to all of them if none were); opt-outs always apply to every copy.
@@ -104,9 +117,13 @@ export async function handleUnsubscribe(messageId: string) {
 }
 
 /** Normalised delivery events relayed from an email provider (SES/SendGrid/Mailgun…). */
-export async function handleEmailEvent(e: { providerMessageId: string; event: "delivered" | "bounced" | "complained" | "opened" | "replied"; reason?: string }) {
+export async function handleEmailEvent(
+  e: { providerMessageId: string; event: "delivered" | "bounced" | "complained" | "opened" | "replied"; reason?: string },
+  owners?: Set<string>,
+) {
   const msg = await CampaignMessage.findOne({ providerMessageId: e.providerMessageId, channel: "EMAIL" }).lean();
   if (!msg) return false;
+  if (owners && !owners.has(String(msg.owner ?? msg.createdBy))) return false; // another company's message
   const now = new Date();
   const base = { lead: msg.lead, channel: "EMAIL" as const, campaign: msg.campaign ?? undefined, message: msg._id };
   switch (e.event) {

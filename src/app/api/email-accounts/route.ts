@@ -16,7 +16,7 @@ export const GET = authed({}, async ({ user }) => {
 });
 
 /** Custom-domain email via SMTP (Google Workspace, Microsoft 365, Zoho, SES, SendGrid, Mailgun…). */
-export const POST = authed({ feature: "email", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
+export const POST = authed({ feature: "email", notForSuperAdmin: "Each company connects its own senders. The Super Admin doesn't add any.", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
   const b = await parseBody(req, smtpAccountSchema);
   const creds: SmtpCredentials = { host: b.host, port: b.port, secure: b.secure, username: b.username, password: b.password };
   const existing = await EmailAccount.findOne({ email: b.email.toLowerCase() }).select("createdBy").lean();

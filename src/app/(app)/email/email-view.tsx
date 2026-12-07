@@ -18,13 +18,14 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { OwnerTag } from "@/components/common/owner-tag";
+import { AccountAccessButton } from "@/components/common/account-access";
 import { useMe } from "@/hooks/use-me";
 import { useEmailAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { smtpAccountSchema } from "@/lib/schemas";
 
 export function EmailView() {
-  const { has, me, isSuperAdmin } = useMe();
+  const { has, me, isAdmin, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const params = useSearchParams();
   const router = useRouter();
@@ -54,7 +55,8 @@ export function EmailView() {
     onError: (e) => toast.error(e.message),
   });
 
-  const canAdd = has("email");
+  // Each company connects its own senders; the Super Admin only oversees them.
+  const canAdd = has("email") && !isSuperAdmin;
 
   return (
     <div className="space-y-5">
@@ -82,7 +84,7 @@ export function EmailView() {
           <div className="p-4"><Skeleton className="h-16" /></div>
         ) : !accounts.data?.length ? (
           <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-            {me?.credentialMode === "OWN" && !isSuperAdmin ? "You send only from senders you add. " : ""}No senders yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP.
+            {me?.role === "USER" && me.credentialMode === "OWN" ? "You send only from senders you add. " : ""}No senders yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP.
           </div>
         ) : (
           <ul className="divide-y">
@@ -92,7 +94,7 @@ export function EmailView() {
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 font-medium text-slate-900">
                   {a.email}
-                  <OwnerTag shared={a.shared} mine={a.mine} superAdmin={isSuperAdmin} />
+                  <OwnerTag shared={a.shared} mine={a.mine} admin={isAdmin} />
                 </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {a.type === "GMAIL" ? "Gmail API · OAuth 2.0" : "SMTP"} · {a.displayName ?? "No display name"}
@@ -111,6 +113,7 @@ export function EmailView() {
                 </div>
                 {a.canManage && (
                   <div className="flex items-center gap-3">
+                    {a.shareable && isAdmin && <AccountAccessButton kind="email" account={a} label={a.email} />}
                     <label className="flex items-center gap-2 text-sm">
                       Daily limit
                       <Input

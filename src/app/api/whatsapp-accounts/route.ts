@@ -12,7 +12,7 @@ export const GET = authed({}, async ({ user }) => {
   return { items: await Promise.all(items.map(async (a) => ({ ...a, sentToday: await usedToday("wa", String(a._id)).catch(() => 0) }))) };
 });
 
-export const POST = authed({ feature: "whatsapp", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
+export const POST = authed({ feature: "whatsapp", notForSuperAdmin: "Each company connects its own senders. The Super Admin doesn't add any.", rateLimit: { limit: 10, windowSec: 300 } }, async ({ req, user }) => {
   const b = await parseBody(req, whatsappAccountSchema);
   const existing = await WhatsappAccount.findOne({ phoneNumberId: b.phoneNumberId }).select("createdBy").lean();
   if (existing) assertCanManageAccount(user, existing); // another user's number — don't take it over

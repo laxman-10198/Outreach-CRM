@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -15,7 +14,6 @@ import {
   Database,
   FileSpreadsheet,
   History,
-  KeyRound,
   LocateFixed,
   Loader2,
   Mail,
@@ -48,7 +46,7 @@ import { useMe } from "@/hooks/use-me";
 import { api, downloadPost } from "@/lib/api-client";
 import { PLACE_CATEGORIES, RADIUS_OPTIONS_KM } from "@/lib/constants";
 import { readLastLocation, saveLastLocation } from "@/lib/location-pref";
-import type { CredentialStatusRow, PlaceResult, SearchResponse } from "@/lib/types";
+import type { PlaceResult, SearchResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SearchMap = dynamic(() => import("@/components/search/search-map"), {
@@ -80,11 +78,36 @@ export function LeadSearch() {
   const [location, setLocationState] = useState<PickedLocation>(DEFAULT_LOCATION);
   // Set once the user chooses a place themselves, so a slow geolocation answer doesn't move the map away from it.
   const userPicked = useRef(false);
+  // Bumped on every location change, so a slow place-name lookup can't overwrite a newer location.
+  const nameSeq = useRef(0);
   const setLocation = (l: PickedLocation) => {
+    nameSeq.current++;
     userPicked.current = true;
     setLocationState(l);
     saveLastLocation(l);
   };
+
+  // Shows the coordinates straight away, then swaps in a readable place name ("Dwarka, New Delhi, India")
+  // once the server has looked it up, unless the location changed again in the meantime.
+  function nameLocation(lat: number, lng: number, fallback: string, byUser: boolean) {
+    const initial = { label: `${fallback} (${lat.toFixed(4)}, ${lng.toFixed(4)})`, lat, lng };
+    if (byUser) setLocation(initial);
+    else {
+      nameSeq.current++;
+      setLocationState(initial);
+      saveLastLocation(initial);
+    }
+    const seq = nameSeq.current;
+    api
+      .get<{ label: string | null }>(`/api/places/reverse?lat=${lat}&lng=${lng}`)
+      .then(({ label }) => {
+        if (!label || seq !== nameSeq.current) return;
+        const named = { label, lat, lng };
+        setLocationState(named);
+        saveLastLocation(named);
+      })
+      .catch(() => {}); // keep the coordinates label
+  }
 
   // Open at the last location (cookie) straight away, then move to where the user is now.
   useEffect(() => {
@@ -96,9 +119,7 @@ export function LeadSearch() {
     navigator.geolocation.getCurrentPosition(
       (p) => {
         if (userPicked.current) return;
-        const here = { label: "Current location", lat: p.coords.latitude, lng: p.coords.longitude };
-        setLocationState(here);
-        saveLastLocation(here);
+        nameLocation(p.coords.latitude, p.coords.longitude, "Current location", false);
       },
       () => {
         if (saved || sessionStorage.getItem("lx:geo-hint")) return;
@@ -107,6 +128,8 @@ export function LeadSearch() {
       },
       { timeout: 10_000, maximumAge: 5 * 60_000 },
     );
+    // Runs once on open; nameLocation only uses refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [radiusKm, setRadiusKm] = useState(10);
   const [satellite, setSatellite] = useState(false);
@@ -300,7 +323,7 @@ export function LeadSearch() {
   function locateMe() {
     if (!navigator.geolocation) return toast.error("Geolocation isn't available in this browser");
     navigator.geolocation.getCurrentPosition(
-      (p) => setLocation({ label: "Current location", lat: p.coords.latitude, lng: p.coords.longitude }),
+      (p) => nameLocation(p.coords.latitude, p.coords.longitude, "Current location", true),
       () => toast.error("Couldn't get your location. Check that location access is allowed for this site."),
       { timeout: 10_000 },
     );
@@ -328,7 +351,6 @@ export function LeadSearch() {
         }
       />
 
-      <KeySetupNotice />
 
       {/* Search bar */}
       <form
@@ -397,7 +419,7 @@ export function LeadSearch() {
             activeId={activeId}
             satellite={satellite}
             fullscreen={fullscreen}
-            onPick={(lat, lng) => setLocation({ label: `Pinned location (${lat.toFixed(4)}, ${lng.toFixed(4)})`, lat, lng })}
+            onPick={(lat, lng) => nameLocation(lat, lng, "Pinned location", true)}
             onMarkerClick={focusResult}
           />
           <div className="absolute top-3 left-3 z-[1000] flex overflow-hidden rounded-lg bg-white text-sm shadow-md">
@@ -648,30 +670,3 @@ function SavedSearchesButton({ saved, onPick }: { saved?: boolean; onPick: (h: H
 }
 
 /** Lead Search can't run without a Google Places key — point the user at Keys & Credentials. */
-function KeySetupNotice() {
-  const { me, isSuperAdmin } = useMe();
-  const { data } = useQuery({
-    queryKey: ["credentials"],
-    queryFn: () => api.get<{ items: CredentialStatusRow[] }>("/api/credentials").then((r) => r.items),
-    staleTime: 60_000,
-  });
-  const places = data?.find((c) => c.provider === "google_places");
-  if (!places || places.active) return null;
-  const own = me?.credentialMode === "OWN";
-  return (
-    <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center">
-      <KeyRound className="size-5 shrink-0" />
-      <p className="flex-1">
-        <span className="font-semibold">Add a Google Places API key to start searching.</span>{" "}
-        {isSuperAdmin
-          ? "Your key is shared with every user on your keys."
-          : own
-            ? "Your Super Admin has set you up to use your own keys."
-            : "Your Super Admin hasn't added one yet — you can add your own meanwhile."}
-      </p>
-      <Link href="/credentials" className="inline-flex h-8 items-center rounded-lg bg-amber-600 px-3 font-medium text-white hover:bg-amber-700">
-        Set up key
-      </Link>
-    </div>
-  );
-}

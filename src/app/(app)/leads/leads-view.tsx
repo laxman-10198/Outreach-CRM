@@ -14,6 +14,7 @@ import { Pagination } from "@/components/common/pagination";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Stars } from "@/components/common/stars";
 import { AddLeadDialog, ImportLeadsDialog } from "@/components/leads/lead-dialogs";
+import { useCompanies } from "@/components/users/user-admin";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -35,7 +36,11 @@ type SortKey = "createdAt" | "name" | "score" | "rating" | "lastContactedAt";
 export function LeadsView() {
   const router = useRouter();
   const qc = useQueryClient();
-  const { has, isSuperAdmin } = useMe();
+  const { has, isAdmin, isSuperAdmin } = useMe();
+  /** The Super Admin manages leads but doesn't add them; Lead Search is a company tool. */
+  const canAdd = has("leads") && !isSuperAdmin;
+  const companies = useCompanies(isSuperAdmin);
+  const [company, setCompany] = useState("");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -61,14 +66,17 @@ export function LeadsView() {
     [debouncedQ, status, category, city, contact],
   );
 
+  /** Scope params (Super Admin's company filter) sent alongside the filter to list, facets and export. */
+  const scope = useMemo(() => qs({ company: company || undefined }), [company]);
+
   const leads = useQuery({
-    queryKey: ["leads", filter, page, pageSize, sort],
-    queryFn: () => api.get<Paginated<LeadRow>>(`/api/leads${qs({ ...filter, page, pageSize, sort: sort.key, dir: sort.dir })}`),
+    queryKey: ["leads", filter, company, page, pageSize, sort],
+    queryFn: () => api.get<Paginated<LeadRow>>(`/api/leads${qs({ ...filter, company: company || undefined, page, pageSize, sort: sort.key, dir: sort.dir })}`),
     placeholderData: keepPreviousData,
   });
   const facets = useQuery({
-    queryKey: ["lead-facets"],
-    queryFn: () => api.get<{ categories: { value: string; count: number }[]; cities: { value: string; count: number }[]; statuses: Record<string, number> }>("/api/leads/facets"),
+    queryKey: ["lead-facets", company],
+    queryFn: () => api.get<{ categories: { value: string; count: number }[]; cities: { value: string; count: number }[]; statuses: Record<string, number> }>(`/api/leads/facets${scope}`),
     staleTime: 60_000,
   });
 
@@ -97,7 +105,12 @@ export function LeadsView() {
                 {row.original.name}
               </Link>
               <div className="text-xs text-muted-foreground">{[row.original.category, row.original.city].filter(Boolean).join(" · ")}</div>
-              {isSuperAdmin && row.original.owner && <div className="text-xs text-violet-700">Added by {row.original.owner.name}</div>}
+              {isAdmin && row.original.owner && (
+                <div className="text-xs text-violet-700">
+                  Added by {row.original.owner.name}
+                  {isSuperAdmin && row.original.owner.company && <span className="text-muted-foreground"> · {row.original.owner.company.name}</span>}
+                </div>
+              )}
             </div>
           ),
         }),
@@ -115,7 +128,7 @@ export function LeadsView() {
         }),
         helper.accessor("createdAt", { header: "Added", cell: (c) => <span className="whitespace-nowrap text-muted-foreground">{formatDistanceToNow(new Date(c.getValue()), { addSuffix: true })}</span> }),
       ]),
-    [isSuperAdmin],
+    [isAdmin, isSuperAdmin],
   );
 
   const table = useTable({
@@ -141,7 +154,7 @@ export function LeadsView() {
 
   async function exportLeads(scope: "all" | "selected" | "filtered", format: "xlsx" | "csv") {
     try {
-      await downloadPost("/api/leads/export", { scope, format, ids: scope === "selected" ? selectedIds : undefined, filter: scope === "filtered" ? filter : undefined });
+      await downloadPost(`/api/leads/export${scope}`, { scope, format, ids: scope === "selected" ? selectedIds : undefined, filter: scope === "filtered" ? filter : undefined });
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -153,7 +166,7 @@ export function LeadsView() {
   }
 
   const sortable: Partial<Record<string, SortKey>> = { name: "name", rating: "rating", score: "score", lastContactedAt: "lastContactedAt", createdAt: "createdAt" };
-  const filtersActive = Boolean(q || status || category || city || contact);
+  const filtersActive = Boolean(q || status || category || city || contact || company);
 
   return (
     <div className="space-y-5">
@@ -182,7 +195,7 @@ export function LeadsView() {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            {has("leads") && (
+            {canAdd && (
               <>
                 <Button variant="outline" size="lg" onClick={() => setImportOpen(true)}>
                   <FileUp /> Import
@@ -204,7 +217,7 @@ export function LeadsView() {
       </div>
 
       <div className="rounded-xl border bg-card shadow-xs">
-        <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+        <div className={`grid gap-2 border-b p-3 sm:grid-cols-2 ${isSuperAdmin ? "lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))]" : "lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"}`}>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -215,6 +228,14 @@ export function LeadsView() {
               className="h-8 w-full rounded-lg border border-input bg-background pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           </div>
+          {isSuperAdmin && (
+            <SimpleSelect
+              aria-label="Company"
+              value={company}
+              onChange={(v) => (setCompany(v), setCategory(""), setCity(""), setRowSelection({}), setPage(1))}
+              options={[{ value: "", label: "All companies" }, ...(companies.data ?? []).map((c) => ({ value: c._id, label: c.name }))]}
+            />
+          )}
           <SimpleSelect aria-label="Category" value={category} onChange={(v) => (setCategory(v), setPage(1))} options={[{ value: "", label: "All categories" }, ...(facets.data?.categories ?? []).map((c) => ({ value: c.value, label: `${c.value} (${c.count})` }))]} />
           <SimpleSelect aria-label="City" value={city} onChange={(v) => (setCity(v), setPage(1))} options={[{ value: "", label: "All cities" }, ...(facets.data?.cities ?? []).map((c) => ({ value: c.value, label: `${c.value} (${c.count})` }))]} />
           <SimpleSelect
@@ -317,8 +338,8 @@ export function LeadsView() {
             <EmptyState
               icon={Users}
               title={filtersActive ? "No leads match these filters" : "No leads yet"}
-              description={filtersActive ? "Clear a filter to see more." : "Find businesses with Lead Search, import a spreadsheet, or add one manually."}
-              action={!filtersActive && <Link href="/lead-search" className="text-sm font-medium text-primary hover:underline">Open Lead Search →</Link>}
+              description={filtersActive ? "Clear a filter to see more." : canAdd ? "Find businesses with Lead Search, import a spreadsheet, or add one manually." : "Leads added by companies' teams appear here."}
+              action={!filtersActive && has("lead_search") && <Link href="/lead-search" className="text-sm font-medium text-primary hover:underline">Open Lead Search →</Link>}
             />
           )}
         </div>
@@ -331,8 +352,12 @@ export function LeadsView() {
         </div>
       </div>
 
-      <AddLeadDialog open={addOpen} onOpenChange={setAddOpen} />
-      <ImportLeadsDialog open={importOpen} onOpenChange={setImportOpen} />
+      {canAdd && (
+        <>
+          <AddLeadDialog open={addOpen} onOpenChange={setAddOpen} />
+          <ImportLeadsDialog open={importOpen} onOpenChange={setImportOpen} />
+        </>
+      )}
     </div>
   );
 }

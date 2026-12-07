@@ -3,7 +3,7 @@ import { ownerFilter, userParam } from "@/server/lib/scope";
 import { Activity, Campaign, CampaignMessage, FollowUp, Lead } from "@/server/models";
 import { campaignStats } from "@/server/services/campaign.service";
 
-/** Personal dashboard: the user's own numbers. A Super Admin gets everyone's, or one user's with ?user=<id>. */
+/** Personal dashboard: the user's own numbers. An admin gets everyone's they can see, or one user's with ?user=<id>. */
 export const GET = authed({}, async ({ req, user }) => {
   const forUser = userParam(req);
   const own = ownerFilter(user, "owner", forUser);

@@ -20,7 +20,7 @@ import type { CredentialStatusRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function CredentialsView() {
-  const { me, isSuperAdmin, has } = useMe();
+  const { me, isSuperAdmin, isCompanyAdmin, has } = useMe();
   const { data, isLoading } = useQuery({
     queryKey: ["credentials"],
     queryFn: () => api.get<{ items: CredentialStatusRow[] }>("/api/credentials").then((r) => r.items),
@@ -33,24 +33,26 @@ export function CredentialsView() {
         title="Keys & Credentials"
         description={
           isSuperAdmin
-            ? "Keys you save here are used by every user on “Super Admin's keys”. Stored encrypted; never shown again in full."
-            : "API keys and sender accounts your services run on. Stored encrypted; never shown again in full."
+            ? "System service keys (Google Maps / Places…), used across the whole platform. Gmail, WhatsApp and email are set up by each company. Stored encrypted; never shown again in full."
+            : isCompanyAdmin
+              ? `${me?.companyName ?? "Your company"}'s own channels for messaging leads: WhatsApp numbers, Gmail inboxes and email from your company's domain. Lead Search is provided by the platform — no key needed. Stored encrypted; never shown again in full.`
+              : "API keys and sender accounts your services run on. Stored encrypted; never shown again in full."
         }
       />
 
-      {me && !isSuperAdmin && <ModeBanner own={own} />}
+      {me?.role === "USER" && <ModeBanner own={own} />}
 
       <div className="grid gap-5 xl:grid-cols-2">
         {isLoading
           ? Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-56" />)
-          : data?.map((row) => <CredentialCard key={row.provider} row={row} superAdmin={isSuperAdmin} own={own} />)}
+          : data?.map((row) => <CredentialCard key={row.provider} row={row} level={isSuperAdmin ? "PLATFORM" : isCompanyAdmin ? "COMPANY" : "USER"} own={own} />)}
         {!isLoading && !data?.length && (
           <p className="text-sm text-muted-foreground">No services that need a key are enabled for your account.</p>
         )}
       </div>
 
-      {(has("email") || has("whatsapp")) && <SendingAccounts superAdmin={isSuperAdmin} own={own} />}
-      {isSuperAdmin && <UrlsToRegister />}
+      {!isSuperAdmin && (has("email") || has("whatsapp")) && <SendingAccounts level={isCompanyAdmin ? "COMPANY" : "USER"} own={own} />}
+      {isCompanyAdmin && <UrlsToRegister />}
     </div>
   );
 }
@@ -60,7 +62,7 @@ function ModeBanner({ own }: { own: boolean }) {
     <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
       <UserRound className="mt-0.5 size-5 shrink-0" />
       <p>
-        <span className="font-semibold">Your Super Admin has set you up to use your own keys.</span> Add a key below for each service you want to use. Until
+        <span className="font-semibold">Your Company Admin has set you up to use your own keys.</span> Add a key below for each service you want to use. Until
         you do, that service stays unavailable. Email and WhatsApp also need your own sender accounts.
       </p>
     </div>
@@ -68,24 +70,28 @@ function ModeBanner({ own }: { own: boolean }) {
     <div className="flex gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
       <ShieldCheck className="mt-0.5 size-5 shrink-0" />
       <p>
-        <span className="font-semibold">You&apos;re using your Super Admin&apos;s keys.</span> If they&apos;ve set a key, it&apos;s used. A key you add here is used
-        only when they haven&apos;t set one.
+        <span className="font-semibold">You&apos;re using your company&apos;s keys.</span> If your Company Admin has set a key, it&apos;s used. A key you add here
+        is used only when they haven&apos;t set one.
       </p>
     </div>
   );
 }
 
+type Level = "PLATFORM" | "COMPANY" | "USER";
+
 const SOURCE_LABEL: Record<NonNullable<CredentialStatusRow["active"]>, string> = {
-  platform: "Using Super Admin's key",
+  platform: "Using platform key",
   env: "Using server .env key",
+  company: "Using company key",
   user: "Using your key",
 };
 
-function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; superAdmin: boolean; own: boolean }) {
+function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: Level; own: boolean }) {
   const meta = CREDENTIAL_META[row.provider];
   const qc = useQueryClient();
-  const scope = superAdmin ? "PLATFORM" : "USER";
-  const saved = superAdmin ? row.platform : row.mine;
+  const scope = level;
+  const superAdmin = level === "PLATFORM";
+  const saved = level === "PLATFORM" ? row.platform : level === "COMPANY" ? row.company : row.mine;
   const [values, setValues] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const showForm = editing || !saved.set;
@@ -102,8 +108,8 @@ function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; su
     onError: (e) => toast.error(e.message),
   });
 
-  // A user's own key is only a fallback while the Super Admin's key applies.
-  const shadowed = !superAdmin && !own && row.mine.set && (row.active === "platform" || row.active === "env");
+  // A user's own key is only a fallback while the company's key applies.
+  const shadowed = level === "USER" && !own && row.mine.set && row.active !== "user" && row.active !== null;
   const missingRequired = meta.fields.some((f) => !saved.set && !values[f.key]?.trim());
 
   return (
@@ -114,7 +120,7 @@ function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; su
     >
       <p className="text-sm text-muted-foreground">
         {meta.description}
-        {meta.platformOnly && " Platform-wide setting."}
+        {meta.level === "PLATFORM" && " Platform-wide setting."}
       </p>
 
       {superAdmin && row.env && !row.platform.set && (
@@ -124,7 +130,7 @@ function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; su
       )}
       {shadowed && (
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          Your key is saved but not in use, because your Super Admin&apos;s key takes priority. It&apos;s used automatically if theirs is removed.
+          Your key is saved but not in use, because your company&apos;s key takes priority. It&apos;s used automatically if theirs is removed.
         </p>
       )}
 
@@ -147,7 +153,17 @@ function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; su
               variant="ghost"
               className="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
               disabled={remove.isPending}
-              onClick={() => confirm(`Remove ${meta.label}?${superAdmin ? " Users on your keys will lose access to this service unless they have their own key." : ""}`) && remove.mutate()}
+              onClick={() =>
+                confirm(
+                  `Remove ${meta.label}?${
+                    level === "PLATFORM"
+                      ? " Every company loses access to this service until a new key is added."
+                      : level === "COMPANY"
+                        ? " Your users will lose access to this service unless they have their own key."
+                        : ""
+                  }`,
+                ) && remove.mutate()
+              }
             >
               {remove.isPending ? <Loader2 className="animate-spin" /> : <Trash2 />} Remove
             </Button>
@@ -174,7 +190,7 @@ function CredentialCard({ row, superAdmin, own }: { row: CredentialStatusRow; su
           ))}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={save.isPending || missingRequired}>
-              {save.isPending && <Loader2 className="animate-spin" />} {superAdmin ? "Save for everyone" : "Save my key"}
+              {save.isPending && <Loader2 className="animate-spin" />} {level === "PLATFORM" ? "Save platform key" : level === "COMPANY" ? "Save for company" : "Save my key"}
             </Button>
             {saved.set && (
               <Button type="button" variant="ghost" onClick={() => (setEditing(false), setValues({}))}>
@@ -236,23 +252,23 @@ function StatusPill({ active }: { active: CredentialStatusRow["active"] }) {
   );
 }
 
-function SendingAccounts({ superAdmin, own }: { superAdmin: boolean; own: boolean }) {
+function SendingAccounts({ level, own }: { level: "COMPANY" | "USER"; own: boolean }) {
   const { has } = useMe();
   const email = useEmailAccounts();
   const wa = useWhatsappAccounts();
   const rows = [
-    has("email") && { href: "/email", icon: Mail, label: "Email senders", items: email.data, tone: "bg-sky-50 text-sky-700" },
+    has("email") && { href: "/email", icon: Mail, label: "Email senders (Gmail or your own domain)", items: email.data, tone: "bg-sky-50 text-sky-700" },
     has("whatsapp") && { href: "/whatsapp", icon: MessageCircle, label: "WhatsApp numbers", items: wa.data, tone: "bg-green-50 text-green-700" },
   ].filter(Boolean) as { href: string; icon: typeof Mail; label: string; items?: { shared?: boolean; mine?: boolean }[]; tone: string }[];
 
   return (
     <Panel title="Sender accounts" bodyClassName="p-0">
       <p className="border-b px-4 py-2.5 text-xs text-muted-foreground">
-        {superAdmin
-          ? "Senders you add are shared with users on your keys. Users can also add their own."
+        {level === "COMPANY"
+          ? "Your company's own email addresses and WhatsApp numbers. On the Email and WhatsApp pages, choose which employees can use each one."
           : own
-            ? "You send only from senders you add yourself."
-            : "You can send from your Super Admin's senders and any you add yourself."}
+            ? "You send only from senders you add yourself, plus any your Company Admin gave you."
+            : "You can send from the company senders your Company Admin gave you, and any you add yourself."}
       </p>
       <ul className="divide-y">
         {rows.map((r) => {
@@ -266,7 +282,7 @@ function SendingAccounts({ superAdmin, own }: { superAdmin: boolean; own: boolea
               <div className="flex-1">
                 <p className="text-sm font-medium text-slate-800">{r.label}</p>
                 <p className="text-xs text-muted-foreground">
-                  {r.items === undefined ? "Loading…" : superAdmin ? `${r.items.length} connected` : `${mine} yours${own ? "" : ` · ${shared} shared`}`}
+                  {r.items === undefined ? "Loading…" : level !== "USER" ? `${r.items.length} connected` : `${mine} yours${own ? "" : ` · ${shared} shared`}`}
                 </p>
               </div>
               <Link href={r.href} className="text-sm font-medium text-primary hover:underline">

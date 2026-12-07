@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -14,8 +14,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api-client";
-import { CREDENTIAL_MODES, CREDENTIAL_MODE_META, DEFAULT_FEATURES, FEATURES, FEATURE_META, ROLE_LABEL, ROLES, type CredentialMode, type Feature, type Role } from "@/lib/constants";
-import { userCreateSchema, userUpdateSchema } from "@/lib/schemas";
+import { CREDENTIAL_MODES, CREDENTIAL_MODE_META, DEFAULT_FEATURES, FEATURES, FEATURE_META, ROLE_LABEL, type CredentialMode, type Feature, type Role } from "@/lib/constants";
+import { ASSIGNABLE_ROLES, userCreateSchema, userUpdateSchema } from "@/lib/schemas";
+import type { CompanyRow } from "@/lib/types";
+import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/utils";
 
 /** Refreshes every view that shows user data after a change. */
@@ -23,6 +25,12 @@ function invalidateUsers(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["users"] });
   qc.invalidateQueries({ queryKey: ["user"] });
   qc.invalidateQueries({ queryKey: ["admin-overview"] });
+  qc.invalidateQueries({ queryKey: ["companies"] });
+}
+
+/** All companies (Super Admin only). */
+export function useCompanies(enabled = true) {
+  return useQuery({ queryKey: ["companies"], queryFn: () => api.get<{ items: CompanyRow[] }>("/api/companies").then((r) => r.items), enabled });
 }
 
 export function useUpdateUser(successMessage = "User updated") {
@@ -53,15 +61,20 @@ export function UserStatusBadge({ active }: { active: boolean }) {
 
 export function RoleBadge({ role }: { role: Role }) {
   return (
-    <span className={cn("inline-flex rounded-md px-2 py-0.5 text-xs font-medium", role === "SUPER_ADMIN" ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-700")}>
+    <span
+      className={cn(
+        "inline-flex rounded-md px-2 py-0.5 text-xs font-medium",
+        role === "SUPER_ADMIN" ? "bg-violet-100 text-violet-700" : role === "COMPANY_ADMIN" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700",
+      )}
+    >
       {ROLE_LABEL[role]}
     </span>
   );
 }
 
-/** Feature names as small chips; "All features" for Super Admins. */
+/** Feature names as small chips; "All features" for admins. */
 export function FeatureChips({ role, features, max = 4 }: { role: Role; features: Feature[]; max?: number }) {
-  if (role === "SUPER_ADMIN") return <span className="text-xs text-muted-foreground">All features</span>;
+  if (role !== "USER") return <span className="text-xs text-muted-foreground">All features</span>;
   if (!features.length) return <span className="text-xs text-amber-700">No features</span>;
   const shown = features.slice(0, max);
   return (
@@ -120,7 +133,7 @@ export function FeaturePicker({ value, onChange, disabled }: { value: Feature[];
   );
 }
 
-/** Whether a user works with the Super Admin's keys & senders or must bring their own. */
+/** Whether a user works with the company's keys & senders or must bring their own. */
 export function CredentialModePicker({ value, onChange, disabled }: { value: CredentialMode; onChange: (v: CredentialMode) => void; disabled?: boolean }) {
   return (
     <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
@@ -153,7 +166,7 @@ export function CredentialModePicker({ value, onChange, disabled }: { value: Cre
 }
 
 export function CredentialModeBadge({ role, mode }: { role: Role; mode?: CredentialMode }) {
-  if (role === "SUPER_ADMIN") return null;
+  if (role !== "USER") return null;
   const own = mode === "OWN";
   return (
     <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", own ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-700")}>
@@ -165,11 +178,17 @@ export function CredentialModeBadge({ role, mode }: { role: Role; mode?: Credent
 
 type CreateInput = z.infer<typeof userCreateSchema>;
 
-export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+/**
+ * Company Admins add Users to their own company. The Super Admin picks the company, and can add its
+ * Company Admin if it doesn't have one yet.
+ */
+export function AddUserDialog({ open, onOpenChange, companyId }: { open: boolean; onOpenChange: (o: boolean) => void; companyId?: string }) {
   const qc = useQueryClient();
+  const { isSuperAdmin, me } = useMe();
+  const companies = useCompanies(isSuperAdmin && open);
   const form = useForm<CreateInput>({
     resolver: zodResolver(userCreateSchema),
-    defaultValues: { name: "", email: "", password: "", role: "USER", features: DEFAULT_FEATURES, credentialMode: "SHARED" },
+    defaultValues: { name: "", email: "", password: "", role: "USER", company: companyId, features: DEFAULT_FEATURES, credentialMode: "SHARED" },
   });
   const save = useMutation({
     mutationFn: (v: CreateInput) => api.post("/api/users", v),
@@ -183,15 +202,41 @@ export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   });
   const e = form.formState.errors;
   const role = form.watch("role");
+  const company = form.watch("company");
+  const picked = companies.data?.find((c) => c._id === company);
+  const roleOptions = ASSIGNABLE_ROLES.filter((r) => r === "USER" || (isSuperAdmin && !picked?.admin)).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Add user</DialogTitle>
-          <DialogDescription>They sign in with this email and password, and only see their own leads and the features you enable.</DialogDescription>
+          <DialogDescription>
+            {isSuperAdmin
+              ? "Add a user to a company. Each company has one Company Admin, who manages its users and keys."
+              : `They join ${me?.companyName ?? "your company"}, sign in with this email and password, and only see their own leads and the features you enable.`}
+          </DialogDescription>
         </DialogHeader>
         <form id="add-user" className="grid max-h-[65vh] gap-3 overflow-y-auto pr-1" onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate>
           <div className="grid gap-3 sm:grid-cols-2">
+            {isSuperAdmin && (
+              <Field label="Company" error={e.company?.message} required>
+                <SimpleSelect
+                  value={company ?? ""}
+                  placeholder={companies.isLoading ? "Loading…" : "Pick a company"}
+                  onChange={(v) => {
+                    form.setValue("company", v, { shouldValidate: true });
+                    if (companies.data?.find((c) => c._id === v)?.admin) form.setValue("role", "USER");
+                  }}
+                  options={(companies.data ?? []).map((c) => ({ value: c._id, label: c.name }))}
+                />
+              </Field>
+            )}
+            {isSuperAdmin && (
+              <Field label="Role" hint={picked?.admin ? `${picked.name} already has a Company Admin (${picked.admin.name}).` : undefined}>
+                <SimpleSelect value={role} onChange={(v) => form.setValue("role", v as CreateInput["role"])} options={roleOptions} />
+              </Field>
+            )}
             <Field label="Name" error={e.name?.message} required>
               <Input {...form.register("name")} />
             </Field>
@@ -201,18 +246,17 @@ export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <Field label="Temporary password" error={e.password?.message} hint="At least 10 characters. They can change it in Settings." required>
               <Input type="password" autoComplete="new-password" {...form.register("password")} />
             </Field>
-            <Field label="Role">
-              <SimpleSelect value={role} onChange={(v) => form.setValue("role", v as Role)} options={ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }))} />
-            </Field>
           </div>
           <Field label="Features">
-            {role === "SUPER_ADMIN" ? (
-              <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800">Super Admins can use every feature, see all users&apos; data and manage users.</p>
+            {role === "COMPANY_ADMIN" ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Company Admins can use every feature, see all of their company&apos;s data, add its users and set up its keys.
+              </p>
             ) : (
               <FeaturePicker value={form.watch("features")} onChange={(v) => form.setValue("features", v, { shouldDirty: true })} />
             )}
           </Field>
-          {role !== "SUPER_ADMIN" && (
+          {role === "USER" && (
             <Field label="API keys & senders">
               <CredentialModePicker value={form.watch("credentialMode")} onChange={(v) => form.setValue("credentialMode", v, { shouldDirty: true })} />
             </Field>

@@ -66,7 +66,7 @@ export default function LoginPage() {
               <span className="font-bold text-[#0f2a4a]">Laximo Lead Generation CRM</span>
             </Link>
             <h2 className="text-3xl font-bold tracking-tight text-[#0f2a4a]">Welcome back</h2>
-            <p className="mt-1 mb-7 text-sm text-muted-foreground">Sign in with the account your Super Admin created for you.</p>
+            <p className="mt-1 mb-7 text-sm text-muted-foreground">Sign in with the account your admin created for you.</p>
             <Suspense>
               <LoginForm />
             </Suspense>

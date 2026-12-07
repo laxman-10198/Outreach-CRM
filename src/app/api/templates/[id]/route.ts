@@ -2,11 +2,12 @@ import { emailTemplateSchema, whatsappTemplateMappingSchema } from "@/lib/schema
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, conflict, notFound } from "@/server/lib/errors";
 import { Campaign, Template } from "@/server/models";
+import { canEditTemplate } from "@/server/lib/scope";
 import { countWhatsappParams } from "@/server/services/template.service";
 
-export const PATCH = authed<{ id: string }>({ feature: "templates" }, async ({ req, params }) => {
+export const PATCH = authed<{ id: string }>({ feature: "templates" }, async ({ req, user, params }) => {
   const t = await Template.findById(params.id);
-  if (!t) throw notFound();
+  if (!t || !canEditTemplate(user, t)) throw notFound();
   if (t.channel === "EMAIL") {
     Object.assign(t, await parseBody(req, emailTemplateSchema));
   } else {
@@ -19,7 +20,9 @@ export const PATCH = authed<{ id: string }>({ feature: "templates" }, async ({ r
   return { ok: true };
 });
 
-export const DELETE = authed<{ id: string }>({ feature: "templates" }, async ({ params }) => {
+export const DELETE = authed<{ id: string }>({ feature: "templates" }, async ({ user, params }) => {
+  const t = await Template.findById(params.id).select("company").lean();
+  if (!t || !canEditTemplate(user, t)) throw notFound();
   if (await Campaign.exists({ template: params.id, status: { $in: ["RUNNING", "SCHEDULED", "PAUSED"] } })) {
     throw conflict("This template is used by an active campaign");
   }

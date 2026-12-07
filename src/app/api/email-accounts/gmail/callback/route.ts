@@ -10,7 +10,7 @@ import { exchangeGmailCode } from "@/server/services/email.service";
 
 const back = (q: string) => Response.redirect(`${env().APP_URL}/email?${q}`, 302);
 
-export const GET = authed({ feature: "email" }, async ({ req, user }) => {
+export const GET = authed({ feature: "email", notForSuperAdmin: "Each company connects its own senders. The Super Admin doesn't add any." }, async ({ req, user }) => {
   const url = new URL(req.url);
   const jar = await cookies();
   const nonce = jar.get("lx_oauth")?.value;

@@ -1,9 +1,9 @@
 import { authed } from "@/server/lib/api";
-import { ownerFilter, userParam } from "@/server/lib/scope";
+import { requestOwnerFilter } from "@/server/lib/scope";
 import { Lead } from "@/server/models";
 
 export const GET = authed({}, async ({ req, user }) => {
-  const own = ownerFilter(user, "owner", userParam(req));
+  const own = await requestOwnerFilter(user, req);
   const [categories, cities, statuses] = await Promise.all([
     Lead.aggregate([{ $match: { ...own, category: { $nin: [null, ""] } } }, { $group: { _id: "$category", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 50 }]),
     Lead.aggregate([{ $match: { ...own, city: { $nin: [null, ""] } } }, { $group: { _id: "$city", n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 50 }]),

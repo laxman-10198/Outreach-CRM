@@ -126,6 +126,12 @@ export const emailAccountUpdateSchema = z.object({
   active: z.boolean().optional(),
 });
 
+/** Which employees may use a company sender (email address or WhatsApp number). */
+export const accountAccessSchema = z.object({
+  access: z.enum(["ALL", "SELECTED"]),
+  allowedUsers: z.array(objectId).max(1000).default([]),
+});
+
 export const whatsappAccountSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),
   phoneNumberId: z.string().trim().regex(/^\d+$/, "Phone number ID is numeric"),
@@ -174,23 +180,49 @@ export const followUpSchema = z.object({
   dueAt: z.coerce.date(),
 });
 
+/** Roles that can be given from the app. There is only ever one Super Admin, so it can't be assigned. */
+export const ASSIGNABLE_ROLES = ["COMPANY_ADMIN", "USER"] as const satisfies readonly (typeof ROLES)[number][];
+
 export const userCreateSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),
   email: z.email("Enter a valid email"),
   password: z.string().min(10, "Use at least 10 characters").max(200),
-  role: z.enum(ROLES),
+  role: z.enum(ASSIGNABLE_ROLES),
+  /** Super Admin only: the company to add the user to. A Company Admin always adds to their own company. */
+  company: objectId.optional(),
   features: z.array(z.enum(FEATURES)).max(FEATURES.length),
   credentialMode: z.enum(CREDENTIAL_MODES),
 });
 
+const companyAdminSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(100),
+  email: z.email("Enter a valid email"),
+  password: z.string().min(10, "Use at least 10 characters").max(200),
+});
+
+export const companyCreateSchema = z.object({
+  name: z.string().trim().min(2, "Company name is required").max(120),
+  /** The company's one Company Admin, created with it. */
+  admin: companyAdminSchema,
+});
+export type CompanyCreateInput = z.input<typeof companyCreateSchema>;
+
+export const companyUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  /** false = block the whole company, true = unblock */
+  active: z.boolean().optional(),
+  /** Make this existing member the Company Admin (the previous admin becomes a User). */
+  adminUserId: objectId.optional(),
+});
+
 export const userUpdateSchema = z.object({
-  role: z.enum(ROLES).optional(),
+  role: z.enum(ASSIGNABLE_ROLES).optional(),
   /** false = block, true = unblock */
   active: z.boolean().optional(),
   name: z.string().trim().min(1).max(100).optional(),
   features: z.array(z.enum(FEATURES)).max(FEATURES.length).optional(),
   credentialMode: z.enum(CREDENTIAL_MODES).optional(),
-  /** Super Admin sets a new password for the user (signs them out everywhere). */
+  /** An admin sets a new password for the user (signs them out everywhere). */
   password: z.string().min(10, "Use at least 10 characters").max(200).optional(),
 });
 

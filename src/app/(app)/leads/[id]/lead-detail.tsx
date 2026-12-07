@@ -52,7 +52,7 @@ export function LeadDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const qc = useQueryClient();
-  const { has, isSuperAdmin } = useMe();
+  const { has, isAdmin } = useMe();
   const [compose, setCompose] = useState<"email" | "whatsapp" | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [followOpen, setFollowOpen] = useState(false);
@@ -138,7 +138,7 @@ export function LeadDetail() {
             {lead.city && <span>· {[lead.city, lead.country].filter(Boolean).join(", ")}</span>}
             <span>· Score {lead.score}</span>
             <span>· Added {formatDistanceToNow(new Date(lead.createdAt), { addSuffix: true })}</span>
-            {isSuperAdmin && lead.owner && <span className="text-violet-700">· by {lead.owner.name}</span>}
+            {isAdmin && lead.owner && <span className="text-violet-700">· by {lead.owner.name}</span>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

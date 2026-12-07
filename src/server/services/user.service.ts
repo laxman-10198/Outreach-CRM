@@ -1,5 +1,6 @@
 import type { Types } from "mongoose";
 import { Campaign, CampaignMessage, Lead } from "../models";
+import { pauseCampaign } from "./campaign.service";
 
 export type UserStats = { leads: number; leadsThisWeek: number; campaigns: number; messagesSent: number };
 const EMPTY: UserStats = { leads: 0, leadsThisWeek: 0, campaigns: 0, messagesSent: 0 };
@@ -24,3 +25,16 @@ export async function statsByUser(userIds: Types.ObjectId[]): Promise<Map<string
   for (const m of messages) Object.assign(out.get(String(m._id)) ?? {}, { messagesSent: m.n });
   return out;
 }
+
+/** Pauses (not stops, so they can be resumed) the running and scheduled campaigns of these users. Returns how many. */
+export async function pauseCampaignsOf(userIds: (Types.ObjectId | string)[]) {
+  const running = await Campaign.find({ createdBy: { $in: userIds }, status: { $in: ["RUNNING", "SCHEDULED"] } }).select("_id").lean();
+  let paused = 0;
+  for (const c of running) {
+    await pauseCampaign(String(c._id)).then(() => paused++).catch(() => undefined); // may have finished meanwhile
+  }
+  return paused;
+}
+
+/** Mongo duplicate-key error (a unique index said no). */
+export const isDuplicateKey = (e: unknown) => (e as { code?: number } | null)?.code === 11000;

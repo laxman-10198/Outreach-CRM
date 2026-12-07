@@ -14,6 +14,12 @@ const whatsappAccountSchema = new Schema(
     status: { type: String, enum: ["CONNECTED", "ERROR"], default: "CONNECTED" },
     lastError: String,
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    /**
+     * Who in the company may use a sender the Company Admin added: everyone ("ALL", the default)
+     * or only `allowedUsers` ("SELECTED"). Senders a user adds stay theirs alone.
+     */
+    access: { type: String, enum: ["ALL", "SELECTED"], default: "ALL" },
+    allowedUsers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
   },
   { timestamps: true },
 );

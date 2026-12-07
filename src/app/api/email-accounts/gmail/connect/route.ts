@@ -7,8 +7,8 @@ import { resolveCredential } from "@/server/services/credential.service";
 import { gmailAuthUrl } from "@/server/services/email.service";
 
 /** Starts Google OAuth. State is signed and bound to a short-lived httpOnly cookie (CSRF protection). */
-export const GET = authed({ feature: "email" }, async ({ user }) => {
-  // The OAuth client comes from Keys & Credentials: the Super Admin's, else the user's own.
+export const GET = authed({ feature: "email", notForSuperAdmin: "Each company connects its own senders. The Super Admin doesn't add any." }, async ({ user }) => {
+  // The OAuth client comes from Keys & Credentials: the company's, else the user's own (see resolveCredential).
   const client = await resolveCredential("google_oauth", user);
   if (!client) return Response.redirect(`${env().APP_URL}/email?gmail=no_client`, 302);
   const nonce = randomBytes(16).toString("base64url");

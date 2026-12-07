@@ -246,3 +246,81 @@ export async function photoUrl(key: string, name: string, maxWidth = 400): Promi
   await r.set(cacheKey, photoUri, "EX", 60 * 60 * 6).catch(() => {});
   return photoUri;
 }
+
+// ─── Reverse geocoding (pin / current location → readable place name) ─────────
+
+type Part = { long_name?: string; short_name?: string; types?: string[] };
+const REVERSE_TTL = 60 * 60 * 24 * 30;
+
+/** "Dwarka Sector 21, New Delhi, India" style label: area, city, country, skipping repeats and blanks. */
+function shortLabel(parts: (string | undefined)[]) {
+  const seen = new Set<string>();
+  return parts
+    .map((p) => p?.trim())
+    // Drop plus codes and block/plot codes such as "VP263" or "7JWV+R5": digits and no lowercase letters.
+    .filter((p) => !(p && /\d/.test(p) && !/[a-z]/.test(p)) && !p?.includes("+"))
+    .filter((p): p is string => !!p && !seen.has(p.toLowerCase()) && !!seen.add(p.toLowerCase()))
+    .slice(0, 3)
+    .join(", ");
+}
+
+async function googleReverse(key: string, lat: number, lng: number): Promise<string | null> {
+  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&language=en&key=${encodeURIComponent(key)}`;
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { status: string; error_message?: string; results?: { formatted_address?: string; address_components?: Part[] }[] };
+  // REQUEST_DENIED when the Geocoding API isn't enabled for this key; the caller falls back to OpenStreetMap.
+  if (data.status !== "OK" || !data.results?.length) {
+    if (data.status !== "ZERO_RESULTS") console.warn(`[places] Geocoding API: ${data.status}${data.error_message ? ` — ${data.error_message}` : ""} (falling back to OpenStreetMap)`);
+    return null;
+  }
+  const comps = data.results.flatMap((r) => r.address_components ?? []);
+  const find = (...types: string[]) => comps.find((c) => types.some((t) => c.types?.includes(t)))?.long_name;
+  const label = shortLabel([
+    find("sublocality_level_2", "neighborhood") ?? find("sublocality_level_1", "sublocality"),
+    find("locality", "postal_town", "administrative_area_level_2"),
+    find("country"),
+  ]);
+  return label || data.results[0].formatted_address || null;
+}
+
+async function osmReverse(lat: number, lng: number): Promise<string | null> {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`;
+  const res = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(6000),
+    headers: { "User-Agent": "LeadCRM-reverse-geocoder/1.0", "Accept-Language": "en" },
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { display_name?: string; address?: Record<string, string> };
+  const a = data.address ?? {};
+  const label = shortLabel([
+    a.suburb ?? a.neighbourhood ?? a.quarter ?? a.city_district ?? a.village,
+    a.city ?? a.town ?? a.municipality ?? a.county ?? a.state_district,
+    a.country,
+  ]);
+  return label || data.display_name || null;
+}
+
+/** Readable name for a point. Tries Google (if a key is given), then OpenStreetMap. Cached ~30 days per ~10 m cell. */
+export async function reverseGeocode(
+  key: string | null,
+  lat: number,
+  lng: number,
+): Promise<{ label: string | null; source: "google" | "openstreetmap" | "cache" | null }> {
+  const cacheKey = `revgeo:${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = await redis().get(cacheKey);
+  if (cached) return { label: cached, source: "cache" };
+  let label: string | null = null;
+  let source: "google" | "openstreetmap" | null = null;
+  if (key) {
+    label = await googleReverse(key, lat, lng).catch(() => null);
+    if (label) source = "google";
+  }
+  if (!label) {
+    label = await osmReverse(lat, lng).catch(() => null);
+    if (label) source = "openstreetmap";
+  }
+  if (label) await redis().set(cacheKey, label, "EX", REVERSE_TTL);
+  return { label, source };
+}
