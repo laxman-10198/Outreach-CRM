@@ -7,7 +7,7 @@ import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDB } from "@/server/lib/db";
 import { FEATURES, type Feature } from "@/lib/constants";
-import { Activity, Campaign, CampaignMessage, Company, FollowUp, Lead, Template, User } from "@/server/models";
+import { Activity, Business, Campaign, CampaignMessage, Company, FollowUp, Lead, Template, User } from "@/server/models";
 
 /** Old 5-role model → Super Admin + Users with features matching what they could do before. */
 const LEGACY_FEATURES: Record<string, Feature[]> = {
@@ -88,6 +88,17 @@ async function backfillTemplateCompanies() {
   console.log(`✓ Assigned ${loose.length} template(s) to their company (or the platform)`);
 }
 
+/** Leads show their business's Google photo; copy it onto leads created before the field existed. */
+async function backfillLeadPhotos() {
+  const businesses = await Business.find({ photoName: { $nin: [null, ""] } }).select("photoName").lean();
+  let n = 0;
+  for (const b of businesses) {
+    const r = await Lead.updateMany({ business: b._id, photoName: { $ne: b.photoName } }, { $set: { photoName: b.photoName } });
+    n += r.modifiedCount;
+  }
+  if (n) console.log(`✓ Added the business photo to ${n} lead(s)`);
+}
+
 async function main() {
   const email = process.env.SEED_ADMIN_EMAIL?.toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
@@ -116,6 +127,7 @@ async function main() {
   await backfillOwners((superAdmin ?? admin)._id);
   await assignDefaultCompany(process.env.SEED_DEFAULT_COMPANY?.trim() || "Laximo Tech Solutions", (superAdmin ?? admin)._id);
   await backfillTemplateCompanies();
+  await backfillLeadPhotos();
 
   // Unique indexes (and dropping the old one-lead-per-business index) once data is in shape.
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));

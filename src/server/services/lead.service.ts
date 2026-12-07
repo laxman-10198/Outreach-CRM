@@ -4,6 +4,7 @@ import type { LeadFilter } from "@/lib/schemas";
 import type { PlaceResult } from "@/lib/types";
 import { Business, Contact, Lead, type BusinessDoc, type LeadDoc } from "../models";
 import { escapeRegex, normalizeEmail, normalizePhone, websiteDomain } from "../lib/normalize";
+import { badRequest } from "../lib/errors";
 import { logActivity } from "./activity.service";
 import { leadScore } from "./lead-score";
 
@@ -121,6 +122,7 @@ function leadFields(b: BusinessDoc) {
     website: b.website ?? undefined,
     rating: b.rating ?? undefined,
     reviewCount: b.reviewCount ?? undefined,
+    photoName: b.photoName ?? undefined,
     score: leadScore(b),
   };
 }
@@ -154,10 +156,15 @@ export type UpsertOutcome = { leadId: Types.ObjectId; businessId: Types.ObjectId
  * The business is shared de-dup memory; the lead (status, notes, history) is private to its owner.
  * Relies on unique indexes as the final guard against races.
  */
+/** Every lead must be reachable: it needs at least a phone number, email or website. */
+export const hasContactDetails = (r: { phone?: string | null; internationalPhone?: string | null; email?: string | null; website?: string | null }) =>
+  Boolean(r.phone?.trim() || r.internationalPhone?.trim() || r.email?.trim() || r.website?.trim());
+
 export async function upsertBusinessAsLead(
   input: BusinessInput,
   ctx: { userId: string; source: "GOOGLE_PLACES" | "IMPORT" | "MANUAL" },
 ): Promise<UpsertOutcome> {
+  if (!hasContactDetails(input)) throw badRequest("A lead needs at least a phone number, email or website");
   const keys = dedupeKeys(input);
   const doc = businessDoc(input, keys);
   const or = keyOr(keys);
@@ -227,8 +234,13 @@ export async function importPlaces(places: PlaceResult[], userId: string) {
   const unique: BusinessInput[] = [];
   let duplicatesInBatch = 0;
 
+  let noContact = 0;
   for (const p of places) {
     const input = placeToBusinessInput(p);
+    if (!hasContactDetails(input)) {
+      noContact++;
+      continue;
+    }
     const keys = dedupeKeys(input);
     const dup = (Object.keys(seen) as (keyof typeof seen)[]).some((k) => keys[k] && seen[k].has(keys[k]!));
     if (dup) {
@@ -244,6 +256,7 @@ export async function importPlaces(places: PlaceResult[], userId: string) {
     merged: 0,
     alreadyInCrm: 0,
     duplicatesInBatch,
+    noContact,
     leadIds: [] as string[],
     byPlaceId: {} as Record<string, string>,
     needsEnrichment: [] as string[],

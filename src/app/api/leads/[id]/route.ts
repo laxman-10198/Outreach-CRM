@@ -2,12 +2,12 @@ import { leadUpdateSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import type { SessionUser } from "@/server/lib/auth";
-import { notFound } from "@/server/lib/errors";
+import { badRequest, notFound } from "@/server/lib/errors";
 import { canSee } from "@/server/lib/scope";
 import { normalizeEmail, normalizePhone, websiteDomain } from "@/server/lib/normalize";
 import { Activity, Business, CampaignMessage, Contact, FollowUp, Lead } from "@/server/models";
 import { logActivity } from "@/server/services/activity.service";
-import { changeLeadStatus, syncLeadFromBusiness } from "@/server/services/lead.service";
+import { changeLeadStatus, hasContactDetails, syncLeadFromBusiness } from "@/server/services/lead.service";
 
 /** Loads a lead the user may see, or 404s. */
 async function visibleLead(user: SessionUser, id: string) {
@@ -32,6 +32,15 @@ export const GET = authed<{ id: string }>({}, async ({ user, params }) => {
 export const PATCH = authed<{ id: string }>({ feature: "leads" }, async ({ req, user, params }) => {
   const body = await parseBody(req, leadUpdateSchema);
   const lead = await visibleLead(user, params.id);
+  // Don't let an edit remove the last way to reach the lead.
+  const after = {
+    phone: body.phone !== undefined ? body.phone : lead.phone,
+    email: body.email !== undefined ? body.email : lead.email,
+    website: body.website !== undefined ? body.website : lead.website,
+  };
+  if ((body.phone !== undefined || body.email !== undefined || body.website !== undefined) && !hasContactDetails(after)) {
+    throw badRequest("Keep at least one way to reach this lead: phone, email or website");
+  }
 
   if (body.status) await changeLeadStatus(lead._id, body.status, user.id);
   const leadSet: Record<string, unknown> = {};

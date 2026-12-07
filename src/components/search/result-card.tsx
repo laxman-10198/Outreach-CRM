@@ -31,6 +31,7 @@ export function ResultCard({
   onEmail,
   onWhatsapp,
   onHover,
+  onOpen,
 }: {
   r: PlaceResult;
   selected: boolean;
@@ -41,6 +42,8 @@ export function ResultCard({
   onEmail: () => void;
   onWhatsapp: () => void;
   onHover: (on: boolean) => void;
+  /** Double-click: show the full details. */
+  onOpen: () => void;
 }) {
   const inCrm = Boolean(r.existingLeadId);
   const scoreTone = r.score >= 75 ? "bg-emerald-50 text-emerald-700" : r.score >= 55 ? "bg-lime-50 text-lime-700" : "bg-amber-50 text-amber-700";
@@ -51,7 +54,14 @@ export function ResultCard({
       id={`result-${r.placeId}`}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={cn("flex h-full flex-col gap-3 rounded-xl border bg-card p-3 transition-shadow hover:shadow-sm", active && "ring-2 ring-amber-400", selected && "border-primary/40 bg-teal-50/30")}
+      onDoubleClick={(e) => {
+        // Double-clicking a button, link or the checkbox does its own thing.
+        if ((e.target as HTMLElement).closest("button, a, input, label, [role=checkbox]")) return;
+        window.getSelection()?.removeAllRanges();
+        onOpen();
+      }}
+      title="Double-click for full details"
+      className={cn("flex h-full cursor-pointer select-none flex-col gap-3 rounded-xl border bg-card p-3 transition-shadow hover:shadow-sm", active && "ring-2 ring-amber-400", selected && "border-primary/40 bg-teal-50/30")}
     >
       <div className="relative h-32 shrink-0 overflow-hidden rounded-lg bg-muted">
         <span className="absolute top-2 left-2 z-10 flex rounded-md bg-white/95 p-1 shadow-sm">

@@ -53,6 +53,9 @@ export const leadCreateSchema = z.object({
   phone: optionalText(40),
   email: z.email("Enter a valid email").optional().or(z.literal("").transform(() => undefined)),
   website: optionalText(300),
+}).refine((v) => Boolean(v.phone || v.email || v.website), {
+  message: "Add at least one way to reach them: phone, email or website",
+  path: ["phone"],
 });
 
 export const leadUpdateSchema = z.object({

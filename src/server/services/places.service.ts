@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PLACE_CATEGORIES } from "@/lib/constants";
-import type { LocationSuggestion, PlaceResult } from "@/lib/types";
+import type { LocationSuggestion, PlaceDetails, PlaceResult } from "@/lib/types";
 import { HttpError, ProviderError } from "../lib/errors";
 import { redis } from "../lib/redis";
 import { leadScore } from "./lead-score";
@@ -176,7 +176,9 @@ export async function searchPlaces(key: string, input: {
     .filter((p) => p?.id)
     .map((p) => mapPlace(p, input.center))
     .filter((r) => r.distanceKm == null || r.distanceKm <= input.radiusKm)
-    .filter((r) => r.businessStatus !== "CLOSED_PERMANENTLY");
+    .filter((r) => r.businessStatus !== "CLOSED_PERMANENTLY")
+    // Only businesses we can actually reach: a phone number, email or website.
+    .filter((r) => Boolean(r.phone || r.internationalPhone || r.email || r.website));
 
   const searchId = input.searchId ?? randomUUID();
   await cacheResults(searchId, results);
@@ -228,6 +230,57 @@ export async function placeLocation(key: string, placeId: string, sessionToken?:
   );
   if (!p.location) throw new HttpError(404, "Location not found");
   return { lat: p.location.latitude, lng: p.location.longitude, label: p.formattedAddress ?? p.displayName?.text ?? "" };
+}
+
+// ─── Place details (the full card: photos, hours, summary, reviews) ─────────
+const DETAILS_FIELDS = [
+  "id",
+  "regularOpeningHours.weekdayDescriptions",
+  "currentOpeningHours.openNow",
+  "photos",
+  "editorialSummary",
+  "reviews",
+  "types",
+  "primaryTypeDisplayName",
+  "businessStatus",
+].join(",");
+
+type GDetails = {
+  regularOpeningHours?: { weekdayDescriptions?: string[] };
+  currentOpeningHours?: { openNow?: boolean };
+  photos?: { name: string; authorAttributions?: { displayName?: string }[] }[];
+  editorialSummary?: { text?: string };
+  reviews?: { rating?: number; text?: { text?: string }; relativePublishTimeDescription?: string; authorAttribution?: { displayName?: string; photoUri?: string } }[];
+  types?: string[];
+  primaryTypeDisplayName?: { text?: string };
+  businessStatus?: string;
+};
+
+/** Extra details for one place, cached for 12 hours so re-opening a card costs nothing. */
+export async function placeDetails(key: string, placeId: string): Promise<PlaceDetails> {
+  if (!/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) throw new HttpError(400, "Invalid place id");
+  const cacheKey = `place-details:${placeId}`;
+  const r = redis();
+  const hit = await r.get(cacheKey).catch(() => null);
+  if (hit) return JSON.parse(hit) as PlaceDetails;
+  const d = await placesFetch<GDetails>(key, `/places/${placeId}`, { method: "GET", fieldMask: DETAILS_FIELDS });
+  const details: PlaceDetails = {
+    placeId,
+    openNow: d.currentOpeningHours?.openNow,
+    hours: d.regularOpeningHours?.weekdayDescriptions ?? [],
+    photos: (d.photos ?? []).slice(0, 8).map((p) => ({ name: p.name, author: p.authorAttributions?.[0]?.displayName })),
+    summary: d.editorialSummary?.text,
+    reviews: (d.reviews ?? []).slice(0, 5).map((rv) => ({
+      author: rv.authorAttribution?.displayName ?? "Google user",
+      rating: rv.rating,
+      text: rv.text?.text,
+      when: rv.relativePublishTimeDescription,
+    })),
+    types: (d.types ?? []).filter((t) => !["point_of_interest", "establishment"].includes(t)).slice(0, 8),
+    businessStatus: d.businessStatus,
+  };
+  await r.set(cacheKey, JSON.stringify(details), "EX", 60 * 60 * 12).catch(() => {});
+  return details;
 }
 
 /** Resolves a Places photo to its short-lived public URL. The API key stays on the server. */

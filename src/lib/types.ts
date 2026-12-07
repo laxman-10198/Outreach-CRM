@@ -32,6 +32,18 @@ export type PlaceResult = {
   existingLeadId?: string | null;
 };
 
+/** Extra Google details for a place (loaded when its card is opened). */
+export type PlaceDetails = {
+  placeId: string;
+  openNow?: boolean;
+  hours: string[];
+  photos: { name: string; author?: string }[];
+  summary?: string;
+  reviews: { author: string; rating?: number; text?: string; when?: string }[];
+  types: string[];
+  businessStatus?: string;
+};
+
 export type SearchResponse = {
   searchId: string;
   results: PlaceResult[];
@@ -53,6 +65,7 @@ export type LeadRow = {
   website?: string;
   rating?: number;
   reviewCount?: number;
+  photoName?: string;
   status: LeadStatus;
   score: number;
   tags?: string[];

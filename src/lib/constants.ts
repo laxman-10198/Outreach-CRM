@@ -201,6 +201,9 @@ export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number];
 
 export type CredentialField = { key: string; label: string; secret: boolean; placeholder?: string };
 
+/** Step-by-step "How to get these keys" shown under each key on Keys & Credentials. */
+export type SetupGuide = { steps: string[]; link?: string; linkLabel?: string; note?: string };
+
 export const CREDENTIAL_META: Record<
   CredentialProvider,
   {
@@ -217,6 +220,7 @@ export const CREDENTIAL_META: Record<
     /** COMPANY keys only the Company Admin sets (users can't add their own), e.g. webhook secrets. */
     companyAdminOnly?: boolean;
     helpUrl?: string;
+    guide?: SetupGuide;
   }
 > = {
   google_places: {
@@ -226,6 +230,19 @@ export const CREDENTIAL_META: Record<
     feature: "lead_search",
     level: "PLATFORM",
     helpUrl: "https://console.cloud.google.com/google/maps-apis/credentials",
+    guide: {
+      steps: [
+        "Open Google Cloud Console and create a project (or pick an existing one) from the project menu at the top.",
+        "Go to Billing and link a billing account to the project. Google needs this even inside the free monthly credit.",
+        "Go to APIs & Services → Library. Search for “Places API (New)” and click Enable. Also enable “Geocoding API” so a dropped pin shows its place name.",
+        "Go to APIs & Services → Credentials → Create credentials → API key. Copy the key (it starts with AIza).",
+        "Click the new key to restrict it: under API restrictions choose “Restrict key” and tick Places API (New) and Geocoding API. Under Application restrictions choose “IP addresses” and add your server's public IP.",
+        "Paste the key below and click Save platform key. Lead Search starts working for every company straight away.",
+      ],
+      link: "https://console.cloud.google.com/apis/library/places.googleapis.com",
+      linkLabel: "Open Places API (New) in Google Cloud",
+      note: "Use “Places API (New)”, not the older “Places API”, or searches fail with “API not enabled”.",
+    },
   },
   google_oauth: {
     label: "Google OAuth client (Gmail)",
@@ -237,6 +254,20 @@ export const CREDENTIAL_META: Record<
     feature: "email",
     level: "COMPANY",
     helpUrl: "https://console.cloud.google.com/apis/credentials",
+    guide: {
+      steps: [
+        "Open Google Cloud Console with your company's Google account and create a project for the CRM (or pick an existing one).",
+        "Go to APIs & Services → Library, search for “Gmail API” and click Enable.",
+        "Go to Google Auth Platform → Branding (OAuth consent screen). Enter an app name and support email. Under Audience pick “Internal” if all your senders are in your Google Workspace, otherwise “External”.",
+        "Under Data access, add the scope …/auth/gmail.send (and …/auth/gmail.metadata if reply tracking is on). For “External” apps still in Testing, add each Gmail address you'll connect under Audience → Test users.",
+        "Go to Clients → Create client → Application type “Web application”. Under Authorised redirect URIs, add the Google OAuth redirect URI from “URLs to register” at the bottom of this page.",
+        "Click Create, copy the Client ID and Client secret, paste them below and save.",
+        "Open the Email page and click Connect Gmail for each inbox you want to send from.",
+      ],
+      link: "https://console.cloud.google.com/auth/clients",
+      linkLabel: "Open Google Auth Platform → Clients",
+      note: "Only needed for Gmail inboxes. Sending from your own domain over SMTP doesn't need it.",
+    },
   },
   whatsapp_webhook: {
     label: "WhatsApp webhook",
@@ -247,6 +278,18 @@ export const CREDENTIAL_META: Record<
     ],
     level: "COMPANY",
     companyAdminOnly: true,
+    guide: {
+      steps: [
+        "Open Meta for Developers → My Apps and pick the Business app that has WhatsApp added (the one your WhatsApp numbers belong to).",
+        "Go to App settings → Basic. Next to App secret click Show, then copy it into “Meta app secret” below.",
+        "Make up a verify token: any long random text, e.g. laximo-7f3k9q2x. Type it into “Verify token” below and click Save for company first.",
+        "In the app go to WhatsApp → Configuration → Webhook → Edit. Paste the WhatsApp webhook URL from “URLs to register” at the bottom of this page as the Callback URL, enter the same verify token, then click Verify and save.",
+        "Under Webhook fields, click Manage and subscribe to “messages”. Delivery, read receipts and replies now show up in the CRM.",
+      ],
+      link: "https://developers.facebook.com/apps/",
+      linkLabel: "Open Meta for Developers",
+      note: "Without it you can still send WhatsApp messages; you just won't see delivered, read or reply updates.",
+    },
   },
   email_webhook: {
     label: "Email events webhook",
@@ -254,5 +297,62 @@ export const CREDENTIAL_META: Record<
     fields: [{ key: "secret", label: "Signing secret", secret: true }],
     level: "COMPANY",
     companyAdminOnly: true,
+    guide: {
+      steps: [
+        "Create a long random signing secret (at least 32 characters, e.g. from a password manager), paste it below and save.",
+        "In your email provider, turn on delivery events: Amazon SES (via SNS), SendGrid Event Webhook, Mailgun Webhooks or Postmark Webhooks.",
+        "Send those events through a small relay (a serverless function works) that converts each one to JSON like {\"events\":[{\"providerMessageId\":\"…\",\"event\":\"delivered\"}]}. Event can be delivered, bounced, complained, opened or replied.",
+        "The relay signs the exact request body with HMAC-SHA256 using this secret and sends it in the header X-Signature: sha256=<hex>.",
+        "The relay POSTs to the Email events webhook URL from “URLs to register” at the bottom of this page.",
+      ],
+      note: "Optional and for advanced setups. Gmail and SMTP sending, open tracking and unsubscribes work without it.",
+    },
   },
 };
+
+/** "How to add" guides for sender accounts (shown on Keys & Credentials under Sender accounts). */
+export const SENDER_GUIDES: { id: string; title: string; guide: SetupGuide }[] = [
+  {
+    id: "smtp",
+    title: "Email from your own domain (SMTP)",
+    guide: {
+      steps: [
+        "Open the Email page and click “Custom domain (SMTP)”.",
+        "Google Workspace: host smtp.gmail.com, port 465, SSL on. Username is the full email address; the password is an App Password (turn on 2-Step Verification, then create one at myaccount.google.com/apppasswords).",
+        "Microsoft 365 / Outlook: host smtp.office365.com, port 587, SSL off (STARTTLS). Your admin must enable “Authenticated SMTP” for the mailbox in the Microsoft 365 admin centre.",
+        "Zoho Mail: host smtp.zoho.com (smtp.zoho.in for Indian accounts), port 465, SSL on. Use an app-specific password if 2FA is on.",
+        "Hostinger / GoDaddy / cPanel email: use the SMTP host and port shown in your hosting panel's email settings (often port 465 with SSL), with the mailbox address and its password.",
+        "Set a daily limit at or below your provider's (Google Workspace ≈ 2,000/day) and save. The CRM sends a test login before saving, so a wrong password is caught straight away.",
+      ],
+      note: "For best delivery, make sure your domain has SPF, DKIM and DMARC records set up with your email provider.",
+    },
+  },
+  {
+    id: "gmail",
+    title: "Gmail inbox",
+    guide: {
+      steps: [
+        "Your Company Admin first adds the Google OAuth client (Gmail) above.",
+        "Open the Email page and click Connect Gmail.",
+        "Sign in with the Gmail or Google Workspace address you want to send from and allow “Send email on your behalf”.",
+        "You're returned to the Email page with the inbox connected. Repeat for more inboxes.",
+      ],
+      note: "Personal Gmail sends about 500 emails a day; Google Workspace about 2,000.",
+    },
+  },
+  {
+    id: "whatsapp",
+    title: "WhatsApp Business number",
+    guide: {
+      steps: [
+        "In Meta Business Suite (business.facebook.com), make sure your business is verified and a WhatsApp Business Account exists. The number must not be in use on the WhatsApp phone app.",
+        "In Meta for Developers, open your Business app → WhatsApp → API Setup. Add and verify your phone number, then copy its Phone number ID and the WhatsApp Business Account ID.",
+        "In Business Settings → Users → System users, add a system user (Admin), click Assign assets and give it your app and WhatsApp account with full control.",
+        "Click Generate new token, pick your app, set expiry to Never, and tick whatsapp_business_messaging and whatsapp_business_management. Copy the token.",
+        "Open the WhatsApp page → Add number, paste the Phone number ID, WhatsApp Business Account ID and token, and save. The CRM checks the number with Meta before saving.",
+        "Create message templates in WhatsApp Manager, wait for Meta's approval, then click “Sync templates” on the WhatsApp page.",
+      ],
+      note: "Business-initiated messages must use an approved template. Free-text replies are allowed within 24 hours of the customer's last message.",
+    },
+  },
+];

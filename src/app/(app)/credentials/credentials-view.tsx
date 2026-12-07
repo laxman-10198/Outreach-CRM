@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { CheckCircle2, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, ShieldCheck, Trash2, UserRound, XCircle } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, ShieldCheck, Trash2, UserRound, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Panel } from "@/components/common/card-section";
 import { Field } from "@/components/common/field";
@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/hooks/use-me";
 import { useEmailAccounts, useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
-import { CREDENTIAL_META, type CredentialField } from "@/lib/constants";
+import { CREDENTIAL_META, SENDER_GUIDES, type CredentialField, type SetupGuide } from "@/lib/constants";
 import type { CredentialStatusRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +122,7 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
         {meta.description}
         {meta.level === "PLATFORM" && " Platform-wide setting."}
       </p>
+      {meta.guide && <GuideToggle guide={meta.guide} title="How to get these keys" className="mt-3" />}
 
       {superAdmin && row.env && !row.platform.set && (
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -292,6 +293,12 @@ function SendingAccounts({ level, own }: { level: "COMPANY" | "USER"; own: boole
           );
         })}
       </ul>
+      <div className="space-y-2 border-t p-4">
+        <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">How to add a sender</p>
+        {SENDER_GUIDES.filter((g) => (g.id === "whatsapp" ? has("whatsapp") : has("email"))).map((g) => (
+          <GuideToggle key={g.id} guide={g.guide} title={g.title} />
+        ))}
+      </div>
     </Panel>
   );
 }
@@ -324,5 +331,38 @@ function UrlsToRegister() {
       </div>
       <p className="mt-3 text-xs text-muted-foreground">Users with their own Google OAuth client must add the same redirect URI to their client.</p>
     </Panel>
+  );
+}
+
+/** Collapsible step-by-step instructions (closed by default). */
+function GuideToggle({ guide, title, className }: { guide: SetupGuide; title: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={cn("overflow-hidden rounded-lg border border-sky-100 bg-sky-50/50", className)}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-sky-800 hover:bg-sky-50"
+      >
+        <BookOpen className="size-3.5" /> {title}
+        <ChevronDown className={cn("ml-auto size-4 transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div className="space-y-2 px-3 pb-3 text-sm text-slate-700">
+          <ol className="list-decimal space-y-1.5 pl-5">
+            {guide.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          {guide.note && <p className="rounded-md bg-white/70 px-2.5 py-1.5 text-xs text-slate-600">{guide.note}</p>}
+          {guide.link && (
+            <a href={guide.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+              {guide.linkLabel ?? "Open"} <ExternalLink className="size-3" />
+            </a>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

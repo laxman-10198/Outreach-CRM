@@ -30,6 +30,8 @@ import { Stars } from "@/components/common/stars";
 import { ActivityTimeline } from "@/components/leads/activity-timeline";
 import { ComposeEmailDialog } from "@/components/leads/compose-email-dialog";
 import { ComposeWhatsappDialog } from "@/components/leads/compose-whatsapp-dialog";
+import { LeadThumb } from "@/components/leads/lead-dialogs";
+import { PlaceDetailsDialog, type PlaceBasics } from "@/components/search/place-details-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -41,7 +43,7 @@ import { LEAD_STATUSES, LEAD_STATUS_META, type LeadStatus } from "@/lib/constant
 import type { ActivityItem } from "@/lib/types";
 
 type LeadDetail = {
-  lead: { _id: string; name: string; status: LeadStatus; score: number; category?: string; city?: string; country?: string; phone?: string; email?: string; website?: string; rating?: number; reviewCount?: number; notes?: string; tags?: string[]; source: string; createdAt: string; lastContactedAt?: string; owner?: { _id: string; name: string } | null };
+  lead: { _id: string; name: string; status: LeadStatus; score: number; category?: string; city?: string; country?: string; phone?: string; email?: string; website?: string; rating?: number; reviewCount?: number; photoName?: string; notes?: string; tags?: string[]; source: string; createdAt: string; lastContactedAt?: string; owner?: { _id: string; name: string } | null };
   business: { address?: string; googleMapsUrl?: string; googlePlaceId?: string; emailSource?: string; photoName?: string; priceLevel?: string } | null;
   contacts: { _id: string; name?: string; email?: string; phone?: string; isPrimary: boolean; emailOptOut: boolean; whatsappOptOut: boolean; lastInboundWhatsAppAt?: string }[];
   followUps: { _id: string; title: string; notes?: string; dueAt: string; status: "PENDING" | "DONE" | "CANCELLED"; assignee?: { name: string } }[];
@@ -54,6 +56,7 @@ export function LeadDetail() {
   const qc = useQueryClient();
   const { has, isAdmin } = useMe();
   const [compose, setCompose] = useState<"email" | "whatsapp" | null>(null);
+  const [showPlace, setShowPlace] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [followOpen, setFollowOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -121,6 +124,20 @@ export function LeadDetail() {
   }
 
   const { lead, business, contacts, followUps, messageCounts } = detail.data;
+  const placeBasics: PlaceBasics = {
+    placeId: business?.googlePlaceId,
+    name: lead.name,
+    category: lead.category,
+    address: business?.address,
+    phone: lead.phone,
+    email: lead.email,
+    website: lead.website,
+    rating: lead.rating,
+    reviewCount: lead.reviewCount,
+    priceLevel: business?.priceLevel,
+    googleMapsUrl: business?.googleMapsUrl,
+    photoName: business?.photoName ?? lead.photoName,
+  };
   const primary = contacts.find((c) => c.isPrimary);
   const dnc = lead.status === "DO_NOT_CONTACT";
 
@@ -131,6 +148,16 @@ export function LeadDetail() {
           <Link href="/leads" className="mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="size-4" /> Leads
           </Link>
+          <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setShowPlace(true)}
+            title="View photos and full details"
+            className="shrink-0 rounded-xl ring-offset-2 transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <LeadThumb name={lead.name} photoName={business?.photoName ?? lead.photoName} className="size-20 rounded-xl text-2xl" />
+          </button>
+          <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{lead.name}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <LeadStatusBadge status={lead.status} />
@@ -139,6 +166,11 @@ export function LeadDetail() {
             <span>· Score {lead.score}</span>
             <span>· Added {formatDistanceToNow(new Date(lead.createdAt), { addSuffix: true })}</span>
             {isAdmin && lead.owner && <span className="text-violet-700">· by {lead.owner.name}</span>}
+          </div>
+          <button type="button" onClick={() => setShowPlace(true)} className="mt-1 text-sm font-medium text-primary hover:underline">
+            View full details
+          </button>
+          </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -285,6 +317,7 @@ export function LeadDetail() {
         </Panel>
       </div>
 
+      <PlaceDetailsDialog place={showPlace ? placeBasics : null} onClose={() => setShowPlace(false)} />
       <ComposeEmailDialog open={compose === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, email: lead.email }} />
       <ComposeWhatsappDialog open={compose === "whatsapp"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, phone: lead.phone }} />
       <EditContactDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} onSave={(b) => update.mutateAsync(b).then(() => setEditOpen(false))} />

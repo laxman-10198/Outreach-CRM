@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,6 +26,7 @@ import {
   SearchX,
   Tag,
   Target,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -36,6 +38,7 @@ import { SimpleSelect } from "@/components/common/simple-select";
 import { ComposeEmailDialog } from "@/components/leads/compose-email-dialog";
 import { ComposeWhatsappDialog } from "@/components/leads/compose-whatsapp-dialog";
 import { LocationAutocomplete, type PickedLocation } from "@/components/search/location-autocomplete";
+import { PlaceDetailsDialog } from "@/components/search/place-details-dialog";
 import { ResultCard } from "@/components/search/result-card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -73,8 +76,12 @@ const DEFAULT_LOCATION: PickedLocation = { label: "New York, USA", lat: 40.7128,
 export function LeadSearch() {
   const qc = useQueryClient();
   const { has } = useMe();
-  const [query, setQuery] = useState("restaurants near me");
+  /** Free-text keyword, used only when no category is picked ("Other"). */
+  const [query, setQuery] = useState("");
   const [category, setCategory] = useState("restaurant");
+  const categoryLabel = PLACE_CATEGORIES.find((c) => c.type === category)?.label;
+  /** A picked category searches "<category> near me" and the keyword can't be edited; "Other" lets the user type. */
+  const effectiveQuery = categoryLabel ? `${categoryLabel.toLowerCase()} near me` : query;
   const [location, setLocationState] = useState<PickedLocation>(DEFAULT_LOCATION);
   // Set once the user chooses a place themselves, so a slow geolocation answer doesn't move the map away from it.
   const userPicked = useRef(false);
@@ -146,6 +153,8 @@ export function LeadSearch() {
   const [contactFilter, setContactFilter] = useState<ContactFilter>("all");
   const [page, setPage] = useState(0);
   const router = useRouter();
+  /** The result whose full details are open (double-click a card). */
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [compose, setCompose] = useState<{ kind: "email" | "whatsapp"; lead: { _id: string; name: string; email?: string; phone?: string } } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -157,7 +166,7 @@ export function LeadSearch() {
     mutationFn: async (opts: { more?: boolean }) => {
       const seq = opts.more ? searchSeq.current : ++searchSeq.current;
       const r = await api.post<SearchResponse>("/api/places/search", {
-        query: query.trim() || undefined,
+        query: effectiveQuery.trim() || undefined,
         category: category || undefined,
         location,
         radiusKm,
@@ -356,6 +365,10 @@ export function LeadSearch() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (!effectiveQuery.trim()) {
+            toast.error("Type what to search for, or pick a category");
+            return;
+          }
           search.mutate({});
         }}
         className="grid gap-3 rounded-xl border bg-card p-3 shadow-xs md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_auto] md:items-end"
@@ -364,13 +377,18 @@ export function LeadSearch() {
           <span className="mb-1 block text-xs font-medium text-slate-600 md:invisible">Search</span>
           <Search className="pointer-events-none absolute bottom-2.5 left-2.5 size-4 text-muted-foreground" />
           <input
-            value={query}
+            value={effectiveQuery}
             onChange={(e) => setQuery(e.target.value)}
+            readOnly={Boolean(categoryLabel)}
             aria-label="Business or keyword"
-            placeholder="e.g. restaurants, dentist, gym"
-            className="h-9 w-full rounded-lg border border-input bg-background pr-8 pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            title={categoryLabel ? "Set by the category. Choose “Other” to type your own." : undefined}
+            placeholder="Type what to search, e.g. coworking space, event planner"
+            className={cn(
+              "h-9 w-full rounded-lg border border-input pr-8 pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+              categoryLabel ? "cursor-not-allowed bg-muted/60 text-slate-600" : "bg-background",
+            )}
           />
-          {query && (
+          {!categoryLabel && query && (
             <button type="button" onClick={() => setQuery("")} className="absolute right-2 bottom-2.5 text-muted-foreground hover:text-foreground" aria-label="Clear">
               <X className="size-4" />
             </button>
@@ -383,7 +401,7 @@ export function LeadSearch() {
             value={category}
             onChange={setCategory}
             icon={<Tag className="size-4 text-muted-foreground" />}
-            options={[{ value: "", label: "Any category" }, ...PLACE_CATEGORIES.map((c) => ({ value: c.type, label: c.label }))]}
+            options={[...PLACE_CATEGORIES.map((c) => ({ value: c.type, label: c.label })), { value: "", label: "Other (type your own)" }]}
           />
         </label>
         <div className="grid gap-1">
@@ -578,6 +596,7 @@ export function LeadSearch() {
                     onAdd={() => addOne(r.placeId)}
                     onEmail={() => setCompose({ kind: "email", lead: { _id: r.existingLeadId!, name: r.name, email: r.email } })}
                     onWhatsapp={() => setCompose({ kind: "whatsapp", lead: { _id: r.existingLeadId!, name: r.name, phone: r.internationalPhone ?? r.phone } })}
+                    onOpen={() => setDetailsId(r.placeId)}
                   />
                 ))}
                 </div>
@@ -607,6 +626,23 @@ export function LeadSearch() {
 
       </div>
 
+      <PlaceDetailsDialog
+        place={results.find((r) => r.placeId === detailsId) ?? null}
+        onClose={() => setDetailsId(null)}
+        footer={(() => {
+          const r = results.find((x) => x.placeId === detailsId);
+          if (!r) return null;
+          return r.existingLeadId ? (
+            <Link href={`/leads/${r.existingLeadId}`} className="inline-flex h-9 items-center rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700">
+              Open lead
+            </Link>
+          ) : (
+            <Button onClick={() => addOne(r.placeId)} disabled={adding.has(r.placeId) || !canWrite} className="bg-[#0f4c5c] hover:bg-[#0f4c5c]/90">
+              {adding.has(r.placeId) ? <Loader2 className="animate-spin" /> : <UserPlus />} Add Lead
+            </Button>
+          );
+        })()}
+      />
       <ComposeEmailDialog open={compose?.kind === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={compose?.kind === "email" ? compose.lead : null} />
       <ComposeWhatsappDialog open={compose?.kind === "whatsapp"} onOpenChange={(o) => !o && setCompose(null)} lead={compose?.kind === "whatsapp" ? compose.lead : null} />
     </div>

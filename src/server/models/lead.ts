@@ -15,6 +15,8 @@ const leadSchema = new Schema(
     website: String,
     rating: Number,
     reviewCount: Number,
+    /** Google Places photo of the business (served through /api/places/photo). */
+    photoName: String,
 
     status: { type: String, enum: LEAD_STATUSES, default: "NEW", index: true },
     score: { type: Number, default: 0 },

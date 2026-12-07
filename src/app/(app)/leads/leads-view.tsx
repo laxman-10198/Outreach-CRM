@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/common/page-header";
 import { Pagination } from "@/components/common/pagination";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Stars } from "@/components/common/stars";
-import { AddLeadDialog, ImportLeadsDialog } from "@/components/leads/lead-dialogs";
+import { AddLeadDialog, ImportLeadsDialog, LeadThumb } from "@/components/leads/lead-dialogs";
 import { useCompanies } from "@/components/users/user-admin";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -100,7 +100,9 @@ export function LeadsView() {
         helper.accessor("name", {
           header: "Business",
           cell: ({ row }) => (
-            <div className="min-w-48">
+            <div className="flex min-w-56 items-center gap-3">
+              <LeadThumb name={row.original.name} photoName={row.original.photoName} />
+              <div className="min-w-0">
               <Link href={`/leads/${row.original._id}`} className="font-medium text-slate-900 hover:text-primary" onClick={(e) => e.stopPropagation()}>
                 {row.original.name}
               </Link>
@@ -111,6 +113,7 @@ export function LeadsView() {
                   {isSuperAdmin && row.original.owner.company && <span className="text-muted-foreground"> · {row.original.owner.company.name}</span>}
                 </div>
               )}
+              </div>
             </div>
           ),
         }),

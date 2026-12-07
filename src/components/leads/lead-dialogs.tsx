@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -39,7 +40,7 @@ export function AddLeadDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add lead</DialogTitle>
-          <DialogDescription>Duplicates are detected by phone, email and website domain.</DialogDescription>
+          <DialogDescription>Add at least one of phone, email or website. Duplicates are detected by phone, email and website domain.</DialogDescription>
         </DialogHeader>
         <form id="add-lead" onSubmit={form.handleSubmit((v) => create.mutate(v))} className="grid gap-3 sm:grid-cols-2" noValidate>
           <Field label="Business name" required error={err.name?.message} className="sm:col-span-2">
@@ -166,5 +167,19 @@ function Stat({ label, value, tone }: { label: string; value: number; tone: stri
       <div className={`text-xl font-semibold tabular-nums ${tone}`}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </div>
+  );
+}
+
+/** The business's Google photo (or its initial when there isn't one). */
+export function LeadThumb({ name, photoName, className }: { name: string; photoName?: string | null; className?: string }) {
+  return (
+    <span className={cn("flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 font-semibold text-slate-400", className)}>
+      {photoName ? (
+        // eslint-disable-next-line @next/next/no-img-element -- redirected Google photo URL, not optimisable
+        <img src={`/api/places/photo?name=${encodeURIComponent(photoName)}&w=160`} alt="" loading="lazy" className="size-full object-cover" />
+      ) : (
+        name.charAt(0).toUpperCase()
+      )}
+    </span>
   );
 }
