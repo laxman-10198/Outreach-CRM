@@ -26,18 +26,22 @@ export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ req, user }) => {
     usageByUser({ company: new Types.ObjectId(company), invoice: null }),
   ]);
   const subtotal = usage.reduce((t, u) => t + u.amountPaise, 0);
+  // Prices and per-employee costs are for the Super Admin only; a company sees its total and its bills.
+  const platform = user.role === "SUPER_ADMIN";
   return {
     company: c ? { _id: String(c._id), name: c.name, billing: c.billing ?? {} } : null,
-    prices,
+    ...(platform && {
+      prices,
+      usage: BILLABLE_KINDS.map((k) => ({ kind: k, quantity: usage.find((u) => u.kind === k)?.quantity ?? 0, amountPaise: usage.find((u) => u.kind === k)?.amountPaise ?? 0 })),
+      byUser,
+    }),
     gstPercent: s.gstPercent,
     since: istMonthStart(new Date()),
-    usage: BILLABLE_KINDS.map((k) => ({ kind: k, quantity: usage.find((u) => u.kind === k)?.quantity ?? 0, amountPaise: usage.find((u) => u.kind === k)?.amountPaise ?? 0 })),
     unbilledPaise: subtotal,
     unbilledGstPaise: Math.round((subtotal * (s.gstPercent ?? 0)) / 100),
     outstandingPaise: unpaid[0]?.total ?? 0,
     unpaidCount: unpaid[0]?.count ?? 0,
     overdue,
-    byUser,
     paymentsTestMode: await paymentsTestMode(),
   };
 });

@@ -105,9 +105,19 @@ export async function requireCredential(provider: CredentialProvider, user?: Key
   return c.values;
 }
 
+/** Every saved value is shown as its first 4 and last 4 characters: 2365XXXXXXXX3664. Short values show no characters. */
 function mask(v: string) {
-  if (v.length <= 8) return "••••••";
-  return `${v.slice(0, 4)}••••${v.slice(-4)}`;
+  if (v.length <= 8) return "XXXXXXXX";
+  return `${v.slice(0, 4)}XXXXXXXX${v.slice(-4)}`;
+}
+
+/** Hints saved before this format (secrets as "GOCS••••cjdS", other fields in full) get the same mask when shown. */
+function displayHint(h: unknown) {
+  const v = String(h ?? "");
+  if (/^X+$/.test(v) || /^.{4}X{8}.{4}$/.test(v)) return v;
+  if (/^•+$/.test(v)) return "XXXXXXXX";
+  if (v.includes("••••")) return v.replace(/•+/, "XXXXXXXX");
+  return mask(v);
 }
 
 /** Providers this user may see on the Keys & Credentials page: system keys for the Super Admin, company services for companies. */
@@ -130,7 +140,7 @@ export async function credentialStatus(user: SessionUser) {
   const sa = isSuperAdmin(user);
   const own = user.role === "USER" && user.credentialMode === "OWN";
   const summary = (d: (typeof docs)[number] | undefined, withHints: boolean) =>
-    d ? { set: true, ...(withHints ? { hints: Object.fromEntries(d.hints ? Object.entries(d.hints) : []), updatedAt: d.updatedAt } : {}) } : { set: false };
+    d ? { set: true, ...(withHints ? { hints: Object.fromEntries(d.hints ? Object.entries(d.hints).map(([k, h]) => [k, displayHint(h)]) : []), updatedAt: d.updatedAt } : {}) } : { set: false };
 
   return providers.map((provider) => {
     const find = (scope: CredentialScope) => docs.find((d) => d.provider === provider && d.scope === scope);
@@ -189,7 +199,7 @@ export async function saveCredential(provider: CredentialProvider, scope: Creden
     if (v.length > 2000) throw new HttpError(400, `${f.label} is too long`);
     values[f.key] = v;
   }
-  const hints = Object.fromEntries(meta.fields.filter((f) => values[f.key]).map((f) => [f.key, f.secret ? mask(values[f.key]) : values[f.key]]));
+  const hints = Object.fromEntries(meta.fields.filter((f) => values[f.key]).map((f) => [f.key, mask(values[f.key])]));
   await Credential.findOneAndUpdate(
     { provider, scope, owner },
     { $set: { values: encryptJSON(values), hints, updatedBy: user.id } },

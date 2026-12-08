@@ -42,14 +42,29 @@ export function CredentialsView() {
 
       {me?.role === "USER" && <ModeBanner own={own} />}
 
-      <div className="grid gap-5 xl:grid-cols-2">
-        {isLoading
-          ? Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-56" />)
-          : data?.map((row) => <CredentialCard key={row.provider} row={row} level={isSuperAdmin ? "PLATFORM" : isCompanyAdmin ? "COMPANY" : "USER"} own={own} />)}
-        {!isLoading && !data?.length && (
-          <p className="text-sm text-muted-foreground">No services that need a key are enabled for your account.</p>
-        )}
-      </div>
+      {/* Two independent columns (1st, 3rd… left; 2nd, 4th… right) so a short card isn't stretched to its tall neighbour
+          and the next card sits right under it. */}
+      {isLoading ? (
+        <div className="grid gap-5 xl:grid-cols-2">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <Skeleton key={i} className="h-56" />
+          ))}
+        </div>
+      ) : data?.length ? (
+        <div className="grid items-start gap-5 xl:grid-cols-2">
+          {[0, 1].map((col) => (
+            <div key={col} className="grid gap-5">
+              {data
+                .filter((_, i) => i % 2 === col)
+                .map((row) => (
+                  <CredentialCard key={row.provider} row={row} level={isSuperAdmin ? "PLATFORM" : isCompanyAdmin ? "COMPANY" : "USER"} own={own} />
+                ))}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">No services that need a key are enabled for your account.</p>
+      )}
 
       {!isSuperAdmin && (has("email") || has("whatsapp")) && <SendingAccounts level={isCompanyAdmin ? "COMPANY" : "USER"} own={own} />}
       {isCompanyAdmin && <UrlsToRegister />}
@@ -141,7 +156,7 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
             {meta.fields.map((f) => (
               <div key={f.key} className="contents">
                 <dt className="text-muted-foreground">{f.label}</dt>
-                <dd className="truncate font-mono text-[13px]">{saved.hints?.[f.key] ?? "••••••"}</dd>
+                <dd className="truncate font-mono text-[13px]">{saved.hints?.[f.key] ?? "XXXXXXXX"}</dd>
               </div>
             ))}
           </dl>

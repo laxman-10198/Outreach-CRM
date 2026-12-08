@@ -15,7 +15,7 @@ const credentialSchema = new Schema(
     owner: { type: Schema.Types.ObjectId, default: null },
     /** AES-256-GCM encrypted JSON of the field values. Never returned by the API. */
     values: { type: String, required: true, select: false },
-    /** Masked preview per field, e.g. { apiKey: "AIza••••x9Kq" }. */
+    /** Masked preview per field, e.g. { apiKey: "AIzaXXXXXXXXx9Kq" }. */
     hints: { type: Map, of: String, default: {} },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

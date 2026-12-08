@@ -24,7 +24,6 @@ import { Field } from "@/components/common/field";
 import { KpiCard } from "@/components/common/kpi-card";
 import { PageHeader } from "@/components/common/page-header";
 import { SimpleSelect } from "@/components/common/simple-select";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -90,16 +89,16 @@ type CompanyBilling = {
 };
 type CompanySummary = {
   company: { _id: string; name: string; billing: CompanyBilling } | null;
-  prices: Record<BillableKind, number>;
+  prices?: Record<BillableKind, number>;
   gstPercent: number;
   since: string;
-  usage: { kind: BillableKind; quantity: number; amountPaise: number }[];
+  usage?: { kind: BillableKind; quantity: number; amountPaise: number }[];
   unbilledPaise: number;
   unbilledGstPaise: number;
   outstandingPaise: number;
   unpaidCount: number;
   overdue: { number: string; totalPaise: number; dueAt: string } | null;
-  byUser: UserUsage[];
+  byUser?: UserUsage[];
   paymentsTestMode: boolean;
 };
 type UserUsage = {
@@ -255,74 +254,17 @@ function CompanyBillingPage() {
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-        <Panel
-          title="Usage this month"
-          icon={<IndianRupee className="size-4 text-teal-700" />}
-          bodyClassName="p-0"
-        >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">What</TableHead>
-                <TableHead className="text-right">Price</TableHead>
-                <TableHead className="text-right">Used</TableHead>
-                <TableHead className="pr-4 text-right">Amount</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {BILLABLE_KINDS.map((k) => {
-                const u = s?.usage.find((x) => x.kind === k);
-                return (
-                  <TableRow key={k}>
-                    <TableCell className="pl-4">
-                      <span className="font-medium text-slate-800">
-                        {BILLABLE_META[k].label}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {s
-                        ? `${inr(s.prices[k])} / ${BILLABLE_META[k].unit}`
-                        : "—"}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {u?.quantity ?? 0}
-                    </TableCell>
-                    <TableCell className="pr-4 text-right tabular-nums">
-                      {inr(u?.amountPaise ?? 0)}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-          <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-            Prices exclude {s?.gstPercent ?? 18}% GST. A Lead Search is charged
-            when it runs (loading more results is free), a lead when it is first
-            added to your CRM (search, by hand or import), and an email when we
-            find one on a lead&apos;s website.
-          </p>
-        </Panel>
-        {s?.company && <BillingDetailsForm details={s.company.billing} />}
-      </div>
-
-      <Panel
-        title="Cost by employee this month"
-        icon={<Users className="size-4 text-teal-700" />}
-        bodyClassName="p-0"
-      >
-        <UserUsageTable
-          rows={s?.byUser}
-          loading={summary.isLoading}
-          empty="No usage yet this month."
-        />
-      </Panel>
-
       <InvoicesPanel
         invoices={invoices.data}
         loading={invoices.isLoading}
         testMode={s?.paymentsTestMode}
       />
+
+      {s?.company && (
+        <div className="max-w-2xl">
+          <BillingDetailsForm details={s.company.billing} />
+        </div>
+      )}
     </div>
   );
 }
@@ -872,13 +814,33 @@ function PlatformBilling() {
           hint="Those companies can't run paid actions"
         />
       </div>
-      <Tabs defaultValue="overview">
+      {summary.data?.prices && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-white px-4 py-3 text-sm">
+          <span className="font-medium text-slate-800">
+            Current prices (charged to each company):
+          </span>
+          {BILLABLE_KINDS.map((k) => (
+            <span
+              key={k}
+              className="rounded-full bg-teal-50 px-2.5 py-1 text-teal-800"
+            >
+              {BILLABLE_META[k].label}:{" "}
+              <b>{inr(summary.data!.prices[k] ?? 0)}</b> /{" "}
+              {BILLABLE_META[k].unit}
+            </span>
+          ))}
+          <span className="text-xs text-muted-foreground">
+            + GST. Change them in Pricing below.
+          </span>
+        </div>
+      )}
+      <Tabs defaultValue="settings">
         <TabsList>
+          <TabsTrigger value="settings">
+            Pricing &amp; invoice settings
+          </TabsTrigger>
           <TabsTrigger value="overview">Companies</TabsTrigger>
           <TabsTrigger value="invoices">Invoices</TabsTrigger>
-          <TabsTrigger value="settings">
-            Prices &amp; invoice settings
-          </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="mt-4">
           <Panel bodyClassName="p-0">
@@ -1048,7 +1010,7 @@ function SettingsFields({ initial }: { initial: Settings }) {
       }}
     >
       <Panel
-        title="Prices"
+        title="Prices per action (charged to the company, not the employee)"
         icon={<IndianRupee className="size-4 text-teal-700" />}
       >
         <div className="grid gap-3">
