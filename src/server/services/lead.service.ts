@@ -6,6 +6,7 @@ import { Business, Contact, Lead, type BusinessDoc, type LeadDoc } from "../mode
 import { escapeRegex, normalizeEmail, normalizePhone, websiteDomain } from "../lib/normalize";
 import { badRequest } from "../lib/errors";
 import { logActivity } from "./activity.service";
+import { chargeUsage } from "./billing.service";
 import { leadScore } from "./lead-score";
 
 type BusinessInput = {
@@ -162,7 +163,7 @@ export const hasContactDetails = (r: { phone?: string | null; internationalPhone
 
 export async function upsertBusinessAsLead(
   input: BusinessInput,
-  ctx: { userId: string; source: "GOOGLE_PLACES" | "IMPORT" | "MANUAL" },
+  ctx: { userId: string; company?: string | null; source: "GOOGLE_PLACES" | "IMPORT" | "MANUAL" },
 ): Promise<UpsertOutcome> {
   if (!hasContactDetails(input)) throw badRequest("A lead needs at least a phone number, email or website");
   const keys = dedupeKeys(input);
@@ -206,6 +207,8 @@ export async function upsertBusinessAsLead(
       const created = await Lead.create({ ...fields, business: business._id, source: ctx.source, createdBy: ctx.userId, owner: ctx.userId });
       lead = { _id: created._id };
       outcome = isNewBusiness ? "created" : "merged";
+      // Each new lead is billed to the company; re-adding a lead it already has is free.
+      await chargeUsage({ company: ctx.company, user: ctx.userId, kind: "lead_added", meta: { leadId: String(created._id), source: ctx.source } });
       await logActivity({
         lead: lead._id,
         business: business._id,
@@ -229,7 +232,7 @@ export async function upsertBusinessAsLead(
  * Add search results to the CRM. Removes in-batch duplicates (same place id,
  * phone, email or website domain) first, then merges against existing records.
  */
-export async function importPlaces(places: PlaceResult[], userId: string) {
+export async function importPlaces(places: PlaceResult[], userId: string, company?: string | null) {
   const seen = { googlePlaceId: new Set<string>(), normalizedPhone: new Set<string>(), normalizedEmail: new Set<string>(), websiteDomain: new Set<string>() };
   const unique: BusinessInput[] = [];
   let duplicatesInBatch = 0;
@@ -262,7 +265,7 @@ export async function importPlaces(places: PlaceResult[], userId: string) {
     needsEnrichment: [] as string[],
   };
   for (const input of unique) {
-    const r = await upsertBusinessAsLead(input, { userId, source: "GOOGLE_PLACES" });
+    const r = await upsertBusinessAsLead(input, { userId, company, source: "GOOGLE_PLACES" });
     result.leadIds.push(String(r.leadId));
     if (input.googlePlaceId) result.byPlaceId[input.googlePlaceId] = String(r.leadId);
     if (r.outcome === "created") result.created++;

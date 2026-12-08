@@ -229,9 +229,71 @@ export const userUpdateSchema = z.object({
   password: z.string().min(10, "Use at least 10 characters").max(200).optional(),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.email("Enter a valid email").max(200),
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.email("Enter a valid email").max(200),
+  code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code from the email"),
+  password: z.string().min(10, "Use at least 10 characters").max(200),
+});
+
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Enter your current password"),
   newPassword: z.string().min(10, "Use at least 10 characters").max(200),
 });
 
 export const saveSearchSchema = z.object({ name: z.string().trim().min(1).max(100) });
+
+// ─── Billing ─────────────────────────────────────────────────────────────────
+
+const paise = z.coerce.number().int().min(0).max(1_000_000);
+const shortText = (max: number) => z.string().trim().max(max).optional().default("");
+
+/** Super Admin → Billing → Settings. Prices are in paise. */
+export const billingSettingsSchema = z.object({
+  prices: z.object({ lead_search: paise, lead_added: paise, email_found: paise, password_reset: paise }),
+  gstPercent: z.coerce.number().min(0).max(28),
+  gstDisplay: z.enum(["gst", "cgst_sgst", "igst"]),
+  dueDays: z.coerce.number().int().min(1).max(60),
+  invoicePrefix: z.string().trim().min(1, "Enter a prefix").max(12).regex(/^[A-Za-z0-9-]+$/, "Letters, numbers and dashes only"),
+  invoiceNote: shortText(500),
+  seller: z.object({
+    brand: z.string().trim().min(1, "Enter the brand name").max(80),
+    legalName: z.string().trim().min(1, "Enter the legal name").max(120),
+    address: shortText(300),
+    state: shortText(60),
+    gstin: z.string().trim().toUpperCase().max(15).regex(/^$|^[0-9A-Z]{15}$/, "A GSTIN has 15 letters and numbers").optional().default(""),
+    pan: z.string().trim().toUpperCase().max(10).regex(/^$|^[A-Z]{5}[0-9]{4}[A-Z]$/, "Enter a valid PAN").optional().default(""),
+    sac: shortText(10),
+    email: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]).optional().default(""),
+    phone: shortText(20),
+    website: shortText(120),
+  }),
+});
+
+/** The company's "Billed to" details. */
+export const companyBillingSchema = z.object({
+  legalName: shortText(120),
+  address: shortText(300),
+  gstin: z.string().trim().toUpperCase().max(15).regex(/^$|^[0-9A-Z]{15}$/, "A GSTIN has 15 letters and numbers").optional().default(""),
+  email: z.union([z.literal(""), z.string().trim().toLowerCase().email("Enter a valid email")]).optional().default(""),
+  phone: shortText(20),
+});
+
+export const createInvoiceSchema = z.object({
+  company: z.string().regex(/^[a-f\d]{24}$/i, "Pick a company"),
+});
+
+export const invoiceActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("mark_paid"), method: z.enum(["bank_transfer", "upi", "cash", "cheque", "other"]), reference: shortText(100), note: shortText(300) }),
+  z.object({ action: z.literal("void"), note: shortText(300) }),
+  z.object({ action: z.literal("resend"), to: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]).optional().default("") }),
+]);
+
+export const verifyPaymentSchema = z.object({
+  razorpay_order_id: z.string().min(1).max(100),
+  razorpay_payment_id: z.string().min(1).max(100),
+  razorpay_signature: z.string().min(1).max(200),
+});

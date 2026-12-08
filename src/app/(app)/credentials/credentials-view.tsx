@@ -110,7 +110,7 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
 
   // A user's own key is only a fallback while the company's key applies.
   const shadowed = level === "USER" && !own && row.mine.set && row.active !== "user" && row.active !== null;
-  const missingRequired = meta.fields.some((f) => !saved.set && !values[f.key]?.trim());
+  const missingRequired = meta.fields.some((f) => !f.optional && !saved.set && !values[f.key]?.trim());
 
   return (
     <Panel
@@ -214,7 +214,7 @@ function SecretField({ field, value, onChange, keepHint }: { field: CredentialFi
   const [show, setShow] = useState(false);
   const id = `cred-${field.key}`;
   return (
-    <Field label={field.label} htmlFor={id} hint={keepHint}>
+    <Field label={field.optional ? `${field.label} (optional)` : field.label} htmlFor={id} hint={keepHint ?? field.hint}>
       <div className="relative">
         <Input
           id={id}

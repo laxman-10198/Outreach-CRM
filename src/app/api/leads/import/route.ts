@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { authed } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { badRequest } from "@/server/lib/errors";
+import { assertBillingOk } from "@/server/services/billing.service";
 import { upsertBusinessAsLead } from "@/server/services/lead.service";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -31,6 +32,7 @@ function cellText(v: ExcelJS.CellValue): string {
 }
 
 export const POST = authed({ feature: "leads", notForSuperAdmin: "The Super Admin manages leads but can't add them. Leads are added by each company's team.", rateLimit: { limit: 5, windowSec: 60 } }, async ({ req, user }) => {
+  await assertBillingOk(user);
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) throw badRequest("Attach a .xlsx or .csv file");
@@ -75,7 +77,7 @@ export const POST = authed({ feature: "leads", notForSuperAdmin: "The Super Admi
           rating: rec.rating ? Number(rec.rating) || undefined : undefined,
           reviewCount: rec.reviewCount ? Number(rec.reviewCount) || undefined : undefined,
         },
-        { userId: user.id, source: "IMPORT" },
+        { userId: user.id, company: user.company, source: "IMPORT" },
       );
       if (o.outcome === "created") result.created++;
       else if (o.outcome === "merged") result.merged++;

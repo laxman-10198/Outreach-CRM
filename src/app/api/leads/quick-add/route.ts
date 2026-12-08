@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest } from "@/server/lib/errors";
 import { normalizeEmail } from "@/server/lib/normalize";
+import { assertBillingOk } from "@/server/services/billing.service";
 import { upsertBusinessAsLead } from "@/server/services/lead.service";
 
 const schema = z.object({
@@ -39,12 +40,13 @@ export const POST = authed({ feature: "campaigns", rateLimit: { limit: 20, windo
     );
   }
 
+  await assertBillingOk(user);
   const leadIds: string[] = [];
   let created = 0;
   for (const value of valid.keys()) {
     const r = await upsertBusinessAsLead(
       channel === "EMAIL" ? { name: value, email: value, emailSource: "manual" } : { name: value, phone: value, internationalPhone: value },
-      { userId: user.id, source: "MANUAL" },
+      { userId: user.id, company: user.company, source: "MANUAL" },
     );
     leadIds.push(String(r.leadId));
     if (r.outcome !== "existing") created++;

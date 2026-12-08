@@ -13,3 +13,5 @@ export * from "./follow-up";
 export * from "./search-history";
 export * from "./audit-log";
 export * from "./credential";
+export * from "./password-reset";
+export * from "./billing";

@@ -16,6 +16,7 @@ export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ user }) => {
   if (!isSuperAdmin(user)) return { webhookUrls };
   return {
     googlePlaces: Boolean(await resolveCredential("google_places")),
+    passwordResetEmail: Boolean(await resolveCredential("msg91_email")),
     emailEnrichment: env().ENABLE_EMAIL_ENRICHMENT,
     gmailReplyTracking: env().GMAIL_REPLY_TRACKING,
   };

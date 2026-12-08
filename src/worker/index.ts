@@ -16,6 +16,7 @@ import {
 } from "@/server/queue/queues";
 import { runCampaignTick } from "@/server/services/campaign.service";
 import { gmailThreadHasReply } from "@/server/services/email.service";
+import { chargeUsage, createMonthlyInvoices } from "@/server/services/billing.service";
 import { enrichBusinessEmail } from "@/server/services/enrich.service";
 import { handleEmailEvent } from "@/server/services/events.service";
 import { MAX_ATTEMPTS, processMessage } from "@/server/services/sender.service";
@@ -71,7 +72,12 @@ async function main() {
     QUEUE.maintenance,
     async (job) => {
       const d = job.data;
-      if (d.kind === "enrich") return { email: await enrichBusinessEmail(d.businessId) };
+      if (d.kind === "enrich") {
+        const email = await enrichBusinessEmail(d.businessId);
+        if (email) await chargeUsage({ company: d.company, user: d.userId, kind: "email_found", meta: { businessId: d.businessId, email } });
+        return { email };
+      }
+      if (d.kind === "monthly-invoices") return createMonthlyInvoices();
       if (d.kind === "recover-stuck") {
         // A worker crash mid-send leaves messages PROCESSING; give them back to the queue.
         const cutoff = new Date(Date.now() - 10 * 60_000);
@@ -106,6 +112,8 @@ async function main() {
   );
 
   await maintenanceQueue().upsertJobScheduler("recover-stuck", { every: 5 * 60_000 }, { name: "recover-stuck", data: { kind: "recover-stuck" } });
+  // Bill last month's usage at 06:00 IST on the 1st (safe to re-run: one invoice per company per month).
+  await maintenanceQueue().upsertJobScheduler("monthly-invoices", { pattern: "0 6 1 * *", tz: "Asia/Kolkata" }, { name: "monthly-invoices", data: { kind: "monthly-invoices" } });
   await maintenanceQueue().upsertJobScheduler("sync-gmail-replies", { every: 10 * 60_000 }, { name: "sync-gmail-replies", data: { kind: "sync-gmail-replies" } });
 
   for (const w of [campaigns, messages, maintenance]) {

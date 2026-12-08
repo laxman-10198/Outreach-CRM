@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import type { z } from "zod";
@@ -18,7 +19,8 @@ export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(null);
-  const form = useForm<z.infer<typeof loginSchema>>({ resolver: zodResolver(loginSchema), defaultValues: { email: "", password: "" } });
+  const form = useForm<z.infer<typeof loginSchema>>({ resolver: zodResolver(loginSchema), defaultValues: { email: params.get("email") ?? "", password: "" } });
+  const typedEmail = useWatch({ control: form.control, name: "email" });
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
@@ -34,6 +36,11 @@ export function LoginForm() {
 
   return (
     <form onSubmit={onSubmit} className="grid gap-4" noValidate>
+      {!error && params.get("reason") === "reset" && (
+        <Alert>
+          <AlertDescription>Your password was changed and you were signed out on every device. Sign in with your new password.</AlertDescription>
+        </Alert>
+      )}
       {!error && params.get("reason") === "idle" && (
         <Alert>
           <AlertDescription>You were signed out after 15 minutes of inactivity. Please sign in again.</AlertDescription>
@@ -50,6 +57,12 @@ export function LoginForm() {
       <Field label="Password" htmlFor="password" error={form.formState.errors.password?.message}>
         <Input id="password" type="password" autoComplete="current-password" className="h-10" {...form.register("password")} />
       </Field>
+      <Link
+        href={`/forgot-password${typedEmail ? `?email=${encodeURIComponent(typedEmail)}` : ""}`}
+        className="-mt-2 w-fit justify-self-end text-sm font-medium text-teal-700 hover:underline"
+      >
+        Forgot password?
+      </Link>
       <Button type="submit" size="lg" className="h-10" disabled={form.formState.isSubmitting}>
         {form.formState.isSubmitting && <Loader2 className="animate-spin" />}
         Sign in

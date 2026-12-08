@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Building2, CalendarClock, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Search, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, BarChart3, Building2, CalendarClock, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Receipt, Search, Settings, ShieldCheck, Users } from "lucide-react";
 import type { Feature } from "@/lib/constants";
 import type { Me } from "@/lib/types";
 
@@ -27,6 +27,7 @@ export const NAV: NavItem[] = [
   { href: "/follow-ups", label: "Follow-ups", icon: CalendarClock, badge: "followups", feature: "follow_ups" },
   { href: "/activity", label: "Activity", icon: Activity, feature: "activity" },
   { href: "/analytics", label: "Analytics", icon: BarChart3, feature: "analytics" },
+  { href: "/billing", label: "Billing", icon: Receipt, adminOnly: true },
   { href: "/credentials", label: "Keys & Credentials", icon: KeyRound },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

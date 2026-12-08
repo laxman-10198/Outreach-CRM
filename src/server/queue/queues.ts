@@ -9,7 +9,11 @@ export const QUEUE = {
 
 export type CampaignTickData = { campaignId: string };
 export type MessageJobData = { messageId: string };
-export type MaintenanceJobData = { kind: "enrich"; businessId: string } | { kind: "sync-gmail-replies" } | { kind: "recover-stuck" };
+export type MaintenanceJobData =
+  | { kind: "enrich"; businessId: string; company?: string | null; userId?: string }
+  | { kind: "sync-gmail-replies" }
+  | { kind: "recover-stuck" }
+  | { kind: "monthly-invoices" };
 
 const g = globalThis as unknown as { __queues?: Record<string, Queue> };
 g.__queues ??= {};
@@ -57,12 +61,13 @@ export async function enqueueMessage(messageId: string, delayMs = 0) {
   );
 }
 
-export async function enqueueEnrichment(businessIds: string[]) {
+/** `by` is who imported the leads: an email found is billed to their company. */
+export async function enqueueEnrichment(businessIds: string[], by?: { company: string | null; userId: string }) {
   if (!businessIds.length) return;
   await maintenanceQueue().addBulk(
     businessIds.map((businessId) => ({
       name: "enrich",
-      data: { kind: "enrich" as const, businessId },
+      data: { kind: "enrich" as const, businessId, company: by?.company ?? null, userId: by?.userId },
       opts: { jobId: `enrich-${businessId}`, attempts: 1 },
     })),
   );

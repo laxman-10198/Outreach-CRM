@@ -184,11 +184,12 @@ export async function saveCredential(provider: CredentialProvider, scope: Creden
   const values: CredentialValues = {};
   for (const f of meta.fields) {
     const v = (input[f.key] ?? "").trim() || existing?.[f.key] || "";
+    if (!v && f.optional) continue;
     if (!v) throw new HttpError(400, `${f.label} is required`);
     if (v.length > 2000) throw new HttpError(400, `${f.label} is too long`);
     values[f.key] = v;
   }
-  const hints = Object.fromEntries(meta.fields.map((f) => [f.key, f.secret ? mask(values[f.key]) : values[f.key]]));
+  const hints = Object.fromEntries(meta.fields.filter((f) => values[f.key]).map((f) => [f.key, f.secret ? mask(values[f.key]) : values[f.key]]));
   await Credential.findOneAndUpdate(
     { provider, scope, owner },
     { $set: { values: encryptJSON(values), hints, updatedBy: user.id } },

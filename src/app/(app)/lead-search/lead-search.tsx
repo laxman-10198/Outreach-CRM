@@ -162,6 +162,9 @@ export function LeadSearch() {
   // Bumped on every new search so a late reply from an earlier search (or its "Load more") is ignored.
   const searchSeq = useRef(0);
   const advanceAfterMore = useRef(false);
+  const prices = useQuery({ queryKey: ["billing-prices"], queryFn: () => api.get<{ prices: { lead_search: number; lead_added: number } }>("/api/billing/prices"), staleTime: 10 * 60_000 });
+  const searchPrice = prices.data?.prices.lead_search ?? 0;
+  const leadPrice = prices.data?.prices.lead_added ?? 0;
   const search = useMutation({
     mutationFn: async (opts: { more?: boolean }) => {
       const seq = opts.more ? searchSeq.current : ++searchSeq.current;
@@ -422,6 +425,11 @@ export function LeadSearch() {
           {search.isPending && !search.variables?.more ? <Loader2 className="animate-spin" /> : <Search />} Search
         </Button>
       </form>
+      {searchPrice ? (
+        <p className="-mt-3 text-xs text-muted-foreground">
+          Each new search costs {`₹${(searchPrice / 100).toFixed(2)}`}{leadPrice ? ` and each lead you add ₹${(leadPrice / 100).toFixed(2)}` : ""} (+ GST), billed to your company monthly. Loading more results is free.
+        </p>
+      ) : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
         {/* Map */}

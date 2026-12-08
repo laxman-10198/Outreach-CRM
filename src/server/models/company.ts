@@ -10,6 +10,14 @@ const companySchema = new Schema(
     /** false = blocked: no one in the company can sign in, and their campaigns are paused. */
     active: { type: Boolean, default: true },
     blockedAt: Date,
+    /** Printed on the company's invoices ("Billed to"). Invoices are emailed to billingEmail, else the Company Admin. */
+    billing: {
+      legalName: String,
+      address: String,
+      gstin: String,
+      email: String,
+      phone: String,
+    },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },

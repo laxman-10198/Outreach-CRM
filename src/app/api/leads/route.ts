@@ -2,6 +2,7 @@ import { leadCreateSchema, leadListQuerySchema } from "@/lib/schemas";
 import { authed, parseBody, parseQuery } from "@/server/lib/api";
 import { requestOwnerFilter } from "@/server/lib/scope";
 import { Lead } from "@/server/models";
+import { assertBillingOk } from "@/server/services/billing.service";
 import { buildLeadQuery, upsertBusinessAsLead } from "@/server/services/lead.service";
 
 export const GET = authed({}, async ({ req, user }) => {
@@ -22,6 +23,7 @@ export const GET = authed({}, async ({ req, user }) => {
 
 export const POST = authed({ feature: "leads", notForSuperAdmin: "The Super Admin manages leads but can't add them. Leads are added by each company's team." }, async ({ req, user }) => {
   const b = await parseBody(req, leadCreateSchema);
-  const r = await upsertBusinessAsLead({ ...b, emailSource: b.email ? "manual" : undefined }, { userId: user.id, source: "MANUAL" });
+  await assertBillingOk(user);
+  const r = await upsertBusinessAsLead({ ...b, emailSource: b.email ? "manual" : undefined }, { userId: user.id, company: user.company, source: "MANUAL" });
   return { leadId: String(r.leadId), outcome: r.outcome };
 });

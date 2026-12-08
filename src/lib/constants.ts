@@ -196,10 +196,10 @@ export const CREDENTIAL_MODE_META: Record<CredentialMode, { label: string; descr
 export const CREDENTIAL_SCOPES = ["PLATFORM", "COMPANY", "USER"] as const;
 export type CredentialScope = (typeof CREDENTIAL_SCOPES)[number];
 
-export const CREDENTIAL_PROVIDERS = ["google_places", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
+export const CREDENTIAL_PROVIDERS = ["google_places", "msg91_email", "razorpay", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
 export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number];
 
-export type CredentialField = { key: string; label: string; secret: boolean; placeholder?: string };
+export type CredentialField = { key: string; label: string; secret: boolean; placeholder?: string; optional?: boolean; hint?: string };
 
 /** Step-by-step "How to get these keys" shown under each key on Keys & Credentials. */
 export type SetupGuide = { steps: string[]; link?: string; linkLabel?: string; note?: string };
@@ -242,6 +242,63 @@ export const CREDENTIAL_META: Record<
       link: "https://console.cloud.google.com/apis/library/places.googleapis.com",
       linkLabel: "Open Places API (New) in Google Cloud",
       note: "Use “Places API (New)”, not the older “Places API”, or searches fail with “API not enabled”.",
+    },
+  },
+  msg91_email: {
+    label: "MSG91 Email (password reset)",
+    description: "Sends the password-reset code when someone clicks “Forgot password?” on the sign-in page. Works with the same MSG91 email template as Laximo Pathshala.",
+    fields: [
+      { key: "authKey", label: "Auth key", secret: true },
+      { key: "domain", label: "Email domain", secret: false, placeholder: "mail.laximotechsolutions.com", hint: "The sending domain verified in MSG91 → Email → Domains." },
+      { key: "fromEmail", label: "From address", secret: false, placeholder: "no-reply@mail.laximotechsolutions.com", hint: "Must be on the email domain above." },
+      { key: "fromName", label: "From name", secret: false, placeholder: "Laximo Lead CRM", optional: true },
+      { key: "otpTemplateId", label: "Email OTP template ID", secret: false, placeholder: "laximo_otp_mail", hint: "Template variables: otp, expiry, purpose, company_name, name." },
+      {
+        key: "invoiceTemplateId",
+        label: "Invoice email template ID",
+        secret: false,
+        optional: true,
+        placeholder: "laximo_crm_invoice",
+        hint: "Monthly bills and payment receipts, with the PDF attached. Variables: name, invoice_number, amount, period, due_date, status, company_name, link.",
+      },
+    ],
+    level: "PLATFORM",
+    helpUrl: "https://control.msg91.com/app/email/templates",
+    guide: {
+      steps: [
+        "Sign in to MSG91 (control.msg91.com). You can use the same account as Laximo Pathshala.",
+        "Go to Email → Domains and add your sending domain (e.g. mail.laximotechsolutions.com). Add the DNS records MSG91 shows at your DNS provider and wait until the domain shows Verified.",
+        "Go to Email → Templates → Create template. Put {{otp}} where the code goes; you can also use {{name}}, {{expiry}} (minutes), {{purpose}} and {{company_name}}. Save it and copy the template ID (its slug, e.g. laximo_otp_mail). The template Laximo Pathshala uses for OTP emails works as-is.",
+        "Click your name (top right) → Authkey and copy an auth key, or create one. Under IP Security, allow this server's public IP or MSG91 will reject the request.",
+        "Paste the auth key, domain, from address, an optional from name and the template ID below, and click Save platform key.",
+        "Test it: sign out, click “Forgot password?” on the sign-in page and enter your email. The code should arrive within a minute.",
+      ],
+      link: "https://control.msg91.com/app/email/templates",
+      linkLabel: "Open MSG91 email templates",
+      note: "Until this is set up, “Forgot password?” tells people to ask their Company Admin (or the Super Admin) to reset their password.",
+    },
+  },
+  razorpay: {
+    label: "Razorpay (bill payments)",
+    description: "Companies pay their monthly bill online through Razorpay. Payments are confirmed on the server with Razorpay's signature.",
+    fields: [
+      { key: "keyId", label: "Key ID", secret: false, placeholder: "rzp_live_…" },
+      { key: "keySecret", label: "Key secret", secret: true },
+      { key: "webhookSecret", label: "Webhook secret", secret: true, optional: true, hint: "Recommended: marks a bill paid even if the payer closes the window too early." },
+    ],
+    level: "PLATFORM",
+    helpUrl: "https://dashboard.razorpay.com/app/website-app-settings/api-keys",
+    guide: {
+      steps: [
+        "Sign in to the Razorpay Dashboard (dashboard.razorpay.com). Finish KYC so live payments are enabled; you can use Test mode meanwhile.",
+        "Choose Live or Test mode at the top. Go to Account & Settings → API Keys → Generate key.",
+        "Copy the Key ID (starts with rzp_live_ or rzp_test_) and the Key secret. The secret is shown only once.",
+        "For the webhook: go to Account & Settings → Webhooks → Add new webhook. Webhook URL: this site's address + /api/webhooks/razorpay (e.g. https://lead.laximotechsolutions.com/api/webhooks/razorpay). Choose a secret, tick the event payment.captured, and save.",
+        "Paste the Key ID, Key secret and webhook secret below and click Save platform key. Company Admins can now click Pay now on their bills.",
+      ],
+      link: "https://dashboard.razorpay.com/app/website-app-settings/api-keys",
+      linkLabel: "Open Razorpay API keys",
+      note: "Test keys (rzp_test_) let you try a payment with Razorpay's test cards without moving real money.",
     },
   },
   google_oauth: {
@@ -356,3 +413,15 @@ export const SENDER_GUIDES: { id: string; title: string; guide: SetupGuide }[] =
     },
   },
 ];
+
+/** What companies are billed for (postpaid, invoiced monthly). Prices are set by the Super Admin under Billing. */
+export const BILLABLE_KINDS = ["lead_search", "lead_added", "email_found", "password_reset"] as const;
+export type BillableKind = (typeof BILLABLE_KINDS)[number];
+export const BILLABLE_META: Record<BillableKind, { label: string; unit: string; defaultPaise: number }> = {
+  lead_search: { label: "Lead Search", unit: "search", defaultPaise: 200 },
+  lead_added: { label: "Leads added", unit: "lead", defaultPaise: 10 },
+  email_found: { label: "Emails found for leads", unit: "email", defaultPaise: 10 },
+  password_reset: { label: "Password reset emails", unit: "email", defaultPaise: 100 },
+};
+export const INVOICE_STATUSES = ["UNPAID", "PAID", "VOID"] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
