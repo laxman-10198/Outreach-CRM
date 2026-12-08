@@ -155,7 +155,7 @@ export function LeadSearch() {
   const router = useRouter();
   /** The result whose full details are open (double-click a card). */
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  const [compose, setCompose] = useState<{ kind: "email" | "whatsapp"; lead: { _id: string; name: string; email?: string; phone?: string } } | null>(null);
+  const [compose, setCompose] = useState<{ kind: "email" | "whatsapp"; lead: { _id: string; name: string; email?: string; phone?: string; category?: string | null } } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   // ─── Search ─────────────────────────────────────────────────────────────
@@ -594,7 +594,7 @@ export function LeadSearch() {
                     onToggle={() => toggle(r.placeId)}
                     onHover={(on) => setActiveId(on ? r.placeId : null)}
                     onAdd={() => addOne(r.placeId)}
-                    onEmail={() => setCompose({ kind: "email", lead: { _id: r.existingLeadId!, name: r.name, email: r.email } })}
+                    onEmail={() => setCompose({ kind: "email", lead: { _id: r.existingLeadId!, name: r.name, email: r.email, category: r.category } })}
                     onWhatsapp={() => setCompose({ kind: "whatsapp", lead: { _id: r.existingLeadId!, name: r.name, phone: r.internationalPhone ?? r.phone } })}
                     onOpen={() => setDetailsId(r.placeId)}
                   />

@@ -6,8 +6,9 @@
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDB } from "@/server/lib/db";
+import { SALES_TEMPLATES } from "@/lib/sales-templates";
 import { FEATURES, type Feature } from "@/lib/constants";
-import { Activity, Business, Campaign, CampaignMessage, Company, FollowUp, Lead, Template, User } from "@/server/models";
+import { Activity, Business, Campaign, CampaignMessage, Company, Counter, FollowUp, Lead, Template, User } from "@/server/models";
 
 /** Old 5-role model → Super Admin + Users with features matching what they could do before. */
 const LEGACY_FEATURES: Record<string, Feature[]> = {
@@ -152,6 +153,18 @@ async function main() {
     { upsert: true },
   );
   console.log("✓ Starter email template ready");
+
+  // Ready-made sales emails (one per category + a follow-up sequence), shared with every company. Added once:
+  // templates the Super Admin later edits or deletes are left alone on the next deploy.
+  if (!(await Counter.exists({ _id: "seed:sales-templates:v1" }))) {
+    let added = 0;
+    for (const t of SALES_TEMPLATES) {
+      const r = await Template.updateOne({ company: null, channel: "EMAIL", name: t.name }, { $setOnInsert: { company: null, channel: "EMAIL", ...t } }, { upsert: true });
+      added += r.upsertedCount;
+    }
+    await Counter.create({ _id: "seed:sales-templates:v1", seq: 1 });
+    console.log(`✓ Sales template library added (${added} new)`);
+  }
   await mongoose.disconnect();
 }
 

@@ -259,6 +259,39 @@ export async function invoiceFromPayLink(token: string) {
 
 // ─── Email ───────────────────────────────────────────────────────────────────
 
+function invoiceEmailText(kind: "bill" | "receipt" | "reminder" | "overdue", inv: InvoiceDoc, linkExpires?: Date) {
+  const amount = inr(inv.totalPaise);
+  const period = monthIn(inv.periodStart);
+  const due = dateIn(inv.dueAt);
+  const linkNote = linkExpires ? ` The Pay now button works until ${dateIn(linkExpires)}; after that, sign in and open Billing to pay.` : "";
+  switch (kind) {
+    case "receipt":
+      return {
+        subject_line: `Payment received: invoice ${inv.number}`,
+        message: `We've received your payment of ${amount} for ${period}. Thank you! Your paid invoice is attached for your records.`,
+        button_text: "View invoices",
+      };
+    case "reminder":
+      return {
+        subject_line: `Reminder: invoice ${inv.number} is due on ${due}`,
+        message: `This is a friendly reminder that your bill of ${amount} for ${period} is due on ${due}. After the due date, Lead Search, adding leads and email pause until it is paid.${linkNote}`,
+        button_text: "Pay now",
+      };
+    case "overdue":
+      return {
+        subject_line: `Overdue: invoice ${inv.number} (${amount})`,
+        message: `Your bill of ${amount} for ${period} was due on ${due} and is now overdue. Lead Search, adding leads and email are paused for your company until it is paid. Pay now to continue straight away.${linkNote}`,
+        button_text: "Pay now",
+      };
+    default:
+      return {
+        subject_line: `Your invoice ${inv.number} for ${period}: ${amount}`,
+        message: `Your bill for ${period} is ready. The amount due is ${amount}, payable by ${due}. The invoice PDF is attached.${linkNote}`,
+        button_text: "Pay now",
+      };
+  }
+}
+
 export async function emailInvoice(inv: InvoiceDoc, kind: "bill" | "receipt" | "reminder" | "overdue", toOverride?: string) {
   // The company's billing email as it is now (it may have changed since the invoice was made), else the Company Admin.
   const [company, admin] = await Promise.all([
@@ -283,6 +316,8 @@ export async function emailInvoice(inv: InvoiceDoc, kind: "bill" | "receipt" | "
       company_name: (inv.seller as { brand?: string } | undefined)?.brand ?? "Laximo Lead CRM",
       link: pay?.url ?? `${appUrl()}/billing`,
       link_expiry: pay ? dateIn(pay.expiresAt) : "",
+      // One template serves all four emails, so the wording that differs is filled in here.
+      ...invoiceEmailText(kind, inv, pay?.expiresAt),
     },
     attachments: [{ fileName: `${inv.number}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
   });

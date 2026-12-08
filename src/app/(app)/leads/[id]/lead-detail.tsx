@@ -318,7 +318,7 @@ export function LeadDetail() {
       </div>
 
       <PlaceDetailsDialog place={showPlace ? placeBasics : null} onClose={() => setShowPlace(false)} />
-      <ComposeEmailDialog open={compose === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, email: lead.email }} />
+      <ComposeEmailDialog open={compose === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, email: lead.email, category: lead.category }} />
       <ComposeWhatsappDialog open={compose === "whatsapp"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, phone: lead.phone }} />
       <EditContactDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} onSave={(b) => update.mutateAsync(b).then(() => setEditOpen(false))} />
       <FollowUpDialog open={followOpen} onOpenChange={setFollowOpen} leadId={lead._id} onDone={refresh} />

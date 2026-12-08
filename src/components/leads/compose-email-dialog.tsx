@@ -15,7 +15,7 @@ import { useEmailAccounts, useTemplates } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 
 /** One-to-one email: template or custom HTML, send now or schedule. */
-export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean; onOpenChange: (o: boolean) => void; lead: { _id: string; name: string; email?: string } | null }) {
+export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean; onOpenChange: (o: boolean) => void; lead: { _id: string; name: string; email?: string; category?: string | null } | null }) {
   const qc = useQueryClient();
   const accounts = useEmailAccounts();
   const templates = useTemplates("EMAIL");
@@ -24,6 +24,17 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
   const [subject, setSubject] = useState("");
   const [html, setHtml] = useState("");
   const [when, setWhen] = useState("");
+
+  // Templates for the lead's business type first, then general ones, then the rest.
+  const leadCat = (lead?.category ?? "").toLowerCase().replace(/_/g, " ");
+  const rank = (c?: string | null) => {
+    const v = (c ?? "").toLowerCase();
+    if (v && leadCat && (leadCat.includes(v) || v.includes(leadCat))) return 0;
+    return v === "any business" ? 1 : 2;
+  };
+  const templateOptions = [...(templates.data ?? [])]
+    .sort((a, b) => rank(a.category) - rank(b.category))
+    .map((t) => ({ value: t._id, label: rank(t.category) === 0 ? `★ ${t.name} (suggested)` : t.name }));
 
   const accountId = picked || accounts.data?.find((a) => a.active)?._id || "";
   const setAccountId = setPicked;
@@ -78,7 +89,7 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
                 <SimpleSelect value={accountId} onChange={setAccountId} options={(accounts.data ?? []).filter((a) => a.active).map((a) => ({ value: a._id, label: a.email }))} />
               </Field>
               <Field label="Template" hint="Optional — or write your own below">
-                <SimpleSelect value={templateId} onChange={setTemplateId} placeholder="No template" options={[{ value: "", label: "No template" }, ...(templates.data ?? []).map((t) => ({ value: t._id, label: t.name }))]} />
+                <SimpleSelect value={templateId} onChange={setTemplateId} placeholder="No template" options={[{ value: "", label: "No template" }, ...templateOptions]} />
               </Field>
             </div>
             <Field label="Subject" hint={tpl ? `Leave empty to use: “${tpl.subject}”` : undefined}>

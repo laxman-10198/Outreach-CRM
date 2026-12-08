@@ -259,7 +259,7 @@ export const CREDENTIAL_META: Record<
         secret: false,
         optional: true,
         placeholder: "laximo_crm_invoice",
-        hint: "Monthly bills and payment receipts, with the PDF attached. Variables: name, invoice_number, amount, period, due_date, status, company_name, link.",
+        hint: "Bills, reminders, overdue notices and receipts, with the PDF attached. Variables: name, subject_line, message, button_text, link, link_expiry, invoice_number, amount, period, date, due_date, status, company_name.",
       },
     ],
     level: "PLATFORM",
