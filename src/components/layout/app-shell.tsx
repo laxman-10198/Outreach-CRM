@@ -9,6 +9,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IdleLogout } from "@/components/session/idle-logout";
 import { useMe } from "@/hooks/use-me";
+import { BillAlert } from "./bill-alert";
 import { canOpenPath } from "./nav";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
@@ -34,6 +35,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </SheetContent>
         </Sheet>
         <main className="min-w-0 flex-1 p-4 sm:p-6">
+          <Suspense>
+            <BillAlert />
+          </Suspense>
           <Suspense>
             <AccessGuard>{children}</AccessGuard>
           </Suspense>

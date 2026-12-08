@@ -15,7 +15,10 @@ const billingSettingsSchema = new Schema(
     },
     gstPercent: { type: Number, default: 18 },
     gstDisplay: { type: String, enum: ["gst", "cgst_sgst", "igst"], default: "gst" },
-    dueDays: { type: Number, default: 7 },
+    /** Bills are due by this day of the month (IST): created on the 1st, paid by the 7th. */
+    dueDay: { type: Number, default: 7 },
+    /** How long the "Pay now" link in the invoice email works. After that the company pays after signing in. */
+    payLinkDays: { type: Number, default: 7 },
     invoicePrefix: { type: String, default: "LLC" },
     invoiceNote: { type: String, default: "" },
     seller: {
@@ -94,6 +97,8 @@ const invoiceSchema = new Schema(
     invoiceNote: String,
     emailedAt: Date,
     emailedTo: String,
+    /** Payment reminders already emailed ("before_due", "overdue"), so each goes once. */
+    reminders: { type: [String], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },

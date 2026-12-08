@@ -256,7 +256,8 @@ export const billingSettingsSchema = z.object({
   prices: z.object({ lead_search: paise, lead_added: paise, email_found: paise, password_reset: paise }),
   gstPercent: z.coerce.number().min(0).max(28),
   gstDisplay: z.enum(["gst", "cgst_sgst", "igst"]),
-  dueDays: z.coerce.number().int().min(1).max(60),
+  dueDay: z.coerce.number().int().min(1, "Pick a day from 1 to 28").max(28, "Pick a day from 1 to 28").default(7),
+  payLinkDays: z.coerce.number().int().min(1).max(60).default(7),
   invoicePrefix: z.string().trim().min(1, "Enter a prefix").max(12).regex(/^[A-Za-z0-9-]+$/, "Letters, numbers and dashes only"),
   invoiceNote: shortText(500),
   seller: z.object({

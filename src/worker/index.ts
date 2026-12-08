@@ -16,7 +16,7 @@ import {
 } from "@/server/queue/queues";
 import { runCampaignTick } from "@/server/services/campaign.service";
 import { gmailThreadHasReply } from "@/server/services/email.service";
-import { chargeUsage, createMonthlyInvoices } from "@/server/services/billing.service";
+import { chargeUsage, createMonthlyInvoices, sendBillReminders } from "@/server/services/billing.service";
 import { enrichBusinessEmail } from "@/server/services/enrich.service";
 import { handleEmailEvent } from "@/server/services/events.service";
 import { MAX_ATTEMPTS, processMessage } from "@/server/services/sender.service";
@@ -78,6 +78,7 @@ async function main() {
         return { email };
       }
       if (d.kind === "monthly-invoices") return createMonthlyInvoices();
+      if (d.kind === "bill-reminders") return sendBillReminders();
       if (d.kind === "recover-stuck") {
         // A worker crash mid-send leaves messages PROCESSING; give them back to the queue.
         const cutoff = new Date(Date.now() - 10 * 60_000);
@@ -114,6 +115,8 @@ async function main() {
   await maintenanceQueue().upsertJobScheduler("recover-stuck", { every: 5 * 60_000 }, { name: "recover-stuck", data: { kind: "recover-stuck" } });
   // Bill last month's usage at 06:00 IST on the 1st (safe to re-run: one invoice per company per month).
   await maintenanceQueue().upsertJobScheduler("monthly-invoices", { pattern: "0 6 1 * *", tz: "Asia/Kolkata" }, { name: "monthly-invoices", data: { kind: "monthly-invoices" } });
+  // Payment reminders: 2 days before the due date, and when a bill becomes overdue (10:00 IST daily).
+  await maintenanceQueue().upsertJobScheduler("bill-reminders", { pattern: "0 10 * * *", tz: "Asia/Kolkata" }, { name: "bill-reminders", data: { kind: "bill-reminders" } });
   await maintenanceQueue().upsertJobScheduler("sync-gmail-replies", { every: 10 * 60_000 }, { name: "sync-gmail-replies", data: { kind: "sync-gmail-replies" } });
 
   for (const w of [campaigns, messages, maintenance]) {

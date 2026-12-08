@@ -2,7 +2,8 @@ import { assertCanUseAccount } from "../lib/accounts";
 import { Types } from "mongoose";
 import type { CampaignCreateInput } from "@/lib/schemas";
 import type { CampaignStats } from "@/lib/types";
-import { Activity, Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, WhatsappAccount } from "../models";
+import { Activity, Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, User, WhatsappAccount } from "../models";
+import { overdueInvoice } from "./billing.service";
 import type { SessionUser } from "../lib/auth";
 import { badRequest, conflict, notFound } from "../lib/errors";
 import { ownerFilter, templateFilter } from "../lib/scope";
@@ -182,6 +183,18 @@ export async function runCampaignTick(campaignId: string, jobId: string) {
     c.channel === "EMAIL"
       ? await EmailAccount.findById(c.emailAccount).select("dailyLimit active").lean()
       : await WhatsappAccount.findById(c.whatsappAccount).select("dailyLimit active").lean();
+  if (c.channel === "EMAIL") {
+    const owner = await User.findById(c.createdBy).select("company").lean();
+    const due = await overdueInvoice(owner?.company ? String(owner.company) : null);
+    if (due) {
+      c.status = "PAUSED";
+      c.pausedAt = new Date();
+      c.lastError = `Paused: bill ${due.number} is overdue. Email resumes once it is paid (Billing).`;
+      c.nextJobId = undefined;
+      await c.save();
+      return "paused";
+    }
+  }
   if (!account?.active) {
     c.status = "PAUSED";
     c.pausedAt = new Date();

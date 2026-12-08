@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   IndianRupee,
+  Link2,
   Loader2,
   MoreHorizontal,
   Receipt,
@@ -53,6 +54,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
+import { loadCheckout } from "@/lib/razorpay-checkout";
 import { api, qs } from "@/lib/api-client";
 import {
   BILLABLE_KINDS,
@@ -135,7 +137,8 @@ type Settings = {
   prices: Record<BillableKind, number>;
   gstPercent: number;
   gstDisplay: "gst" | "cgst_sgst" | "igst";
-  dueDays: number;
+  dueDay: number;
+  payLinkDays: number;
   invoicePrefix: string;
   invoiceNote: string;
   seller: {
@@ -216,18 +219,8 @@ function CompanyBillingPage() {
     <div className="space-y-5">
       <PageHeader
         title="Billing"
-        description="Pay as you go: your company's usage is billed on the 1st of every month."
+        description="Pay for what your company uses. Each month's bill is created on the 1st and emailed to you; pay it by the 7th."
       />
-      {s?.overdue && (
-        <Alert variant="destructive">
-          <AlertTriangle />
-          <AlertDescription>
-            Bill {s.overdue.number} ({inr(s.overdue.totalPaise)}) was due on{" "}
-            {day(s.overdue.dueAt)}. Lead Search and email finding are paused for
-            your company until it is paid.
-          </AlertDescription>
-        </Alert>
-      )}
       <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard
           icon={IndianRupee}
@@ -427,34 +420,6 @@ function BillingDetailsForm({
 
 // ─── Invoices table (both roles) ─────────────────────────────────────────────
 
-declare global {
-  interface Window {
-    Razorpay?: new (opts: Record<string, unknown>) => {
-      open: () => void;
-      on: (
-        e: string,
-        cb: (r: { error?: { description?: string } }) => void,
-      ) => void;
-    };
-  }
-}
-
-function loadCheckout() {
-  return new Promise<void>((resolve, reject) => {
-    if (window.Razorpay) return resolve();
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => resolve();
-    s.onerror = () =>
-      reject(
-        new Error(
-          "Couldn't load Razorpay. Check your connection and try again.",
-        ),
-      );
-    document.body.appendChild(s);
-  });
-}
-
 function InvoicesPanel({
   invoices,
   loading,
@@ -477,6 +442,21 @@ function InvoicesPanel({
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["invoices"] });
     qc.invalidateQueries({ queryKey: ["billing-summary"] });
+    qc.invalidateQueries({ queryKey: ["bill-alert"] });
+  };
+
+  const copyPayLink = async (inv: InvoiceRow) => {
+    try {
+      const r = await api.get<{ url: string; expiresAt: string }>(
+        `/api/billing/invoices/${inv._id}/link`,
+      );
+      await navigator.clipboard.writeText(r.url);
+      toast.success(
+        `Payment link for ${inv.number} copied. It works until ${day(r.expiresAt)}.`,
+      );
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   };
 
   const pay = async (inv: InvoiceRow) => {
@@ -662,6 +642,11 @@ function InvoicesPanel({
                           )}
                           {inv.status === "UNPAID" && (
                             <>
+                              <DropdownMenuItem
+                                onClick={() => copyPayLink(inv)}
+                              >
+                                <Link2 /> Copy payment link
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 onClick={() =>
                                   setActing({ inv, action: "mark_paid" })
@@ -860,7 +845,7 @@ function PlatformBilling() {
     <div className="space-y-5">
       <PageHeader
         title="Billing"
-        description="Companies pay for what they use. Invoices are created on the 1st of each month and emailed with a PDF."
+        description="You set the prices; each company pays for what it uses. Bills are created on the 1st, emailed with a PDF and a payment link, and due by the 7th."
       />
       <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard
@@ -1137,18 +1122,34 @@ function SettingsFields({ initial }: { initial: Settings }) {
             />
           </Field>
           <Field
-            label="Days to pay"
+            label="Pay by (day of the month)"
             htmlFor="due"
-            hint="After this, Lead Search and email finding stop until paid."
+            hint="Bills made on the 1st are due by this day. After it, Lead Search, adding leads and email stop until paid."
           >
             <Input
               id="due"
               type="number"
               min={1}
-              max={60}
-              value={v.dueDays}
+              max={28}
+              value={v.dueDay ?? 7}
               onChange={(e) =>
-                setV((s) => ({ ...s, dueDays: Number(e.target.value) }))
+                setV((s) => ({ ...s, dueDay: Number(e.target.value) }))
+              }
+            />
+          </Field>
+          <Field
+            label="Email payment link works for (days)"
+            htmlFor="paylink"
+            hint="The “Pay now” link in the invoice email. After it expires, the company signs in and pays under Billing."
+          >
+            <Input
+              id="paylink"
+              type="number"
+              min={1}
+              max={60}
+              value={v.payLinkDays ?? 7}
+              onChange={(e) =>
+                setV((s) => ({ ...s, payLinkDays: Number(e.target.value) }))
               }
             />
           </Field>

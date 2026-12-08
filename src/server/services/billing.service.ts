@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { BILLABLE_KINDS, BILLABLE_META, type BillableKind } from "@/lib/constants";
+import { signToken, verifyToken } from "../lib/crypto";
 import { HttpError } from "../lib/errors";
 import { BillingSettings, Company, Counter, Invoice, UsageCharge, User, type InvoiceDoc } from "../models";
 import { sendTemplateEmail } from "./mail.service";
@@ -68,7 +69,7 @@ export async function assertBillingOk(user: { company: string | null; role: stri
   const due = await overdueInvoice(user.company);
   if (!due) return;
   const who = user.role === "COMPANY_ADMIN" ? "Pay it under Billing to continue." : "Ask your Company Admin to pay it under Billing.";
-  throw new HttpError(402, `Your company's bill ${due.number} (${inr(due.totalPaise)}) was due on ${dateIn(due.dueAt)}. ${who}`, { code: "bill_overdue" });
+  throw new HttpError(402, `Your company's bill ${due.number} (${inr(due.totalPaise)}) was due on ${dateIn(due.dueAt)}. Lead Search, adding leads and email are paused until it is paid. ${who}`, { code: "bill_overdue" });
 }
 
 // ─── Usage summaries ─────────────────────────────────────────────────────────
@@ -124,6 +125,19 @@ export function istMonthStart(d: Date, addMonths = 0) {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + addMonths, 1) - IST_OFFSET_MS);
 }
 
+/**
+ * End of the due day (IST) for a bill created at `at`: the `day`th of the same month, so a bill made on the 1st
+ * is due on the 7th. A bill made later in the month (Bill now) is due on that day of the next month.
+ */
+export function dueDateFor(at: Date, day: number) {
+  const d = Math.min(Math.max(Math.round(day), 1), 28);
+  const ist = new Date(at.getTime() + IST_OFFSET_MS);
+  const endOfDay = (monthOffset: number) => new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + monthOffset, d, 23, 59, 59, 999) - IST_OFFSET_MS);
+  const thisMonth = endOfDay(0);
+  // At least 3 days to pay.
+  return thisMonth.getTime() - at.getTime() >= 3 * 86400_000 ? thisMonth : endOfDay(1);
+}
+
 async function nextInvoiceNumber(prefix: string, at: Date) {
   const year = new Date(at.getTime() + IST_OFFSET_MS).getUTCFullYear();
   const c = await Counter.findOneAndUpdate({ _id: `invoice-${year}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" }).lean();
@@ -168,7 +182,7 @@ export async function createInvoice(companyId: string, opts: { periodStart: Date
     gstPercent,
     gstPaise,
     totalPaise: subtotalPaise + gstPaise,
-    dueAt: new Date(now.getTime() + (s.dueDays ?? 7) * 86400_000),
+    dueAt: dueDateFor(now, s.dueDay ?? 7),
     seller: s.seller,
     buyer: {
       name: company.billing?.legalName || company.name,
@@ -211,13 +225,51 @@ export async function markInvoicePaid(invoiceId: string | Types.ObjectId, paymen
   return true;
 }
 
+// ─── Payment link ────────────────────────────────────────────────────────────
+
+const PAY_PURPOSE = "invoice-pay";
+const appUrl = () => (process.env.APP_URL ?? "").replace(/\/$/, "");
+
+/** A signed link to pay this bill without signing in. It stops working after `days`; then the company pays under Billing. */
+export async function payLink(invoiceId: string | Types.ObjectId, days?: number) {
+  const d = days ?? (await billingSettings()).payLinkDays ?? 7;
+  const expiresAt = new Date(Date.now() + d * 86400_000);
+  const token = signToken(`${String(invoiceId)}.${Math.floor(expiresAt.getTime() / 1000)}`, PAY_PURPOSE);
+  return { url: `${appUrl()}/pay/${token}`, expiresAt };
+}
+
+/** Reads a payment link. null if it was tampered with; `expired` once its time is up. */
+export function readPayLink(token: string) {
+  const raw = verifyToken(token, PAY_PURPOSE);
+  const [id, exp] = raw?.split(".") ?? [];
+  if (!id || !exp || !Types.ObjectId.isValid(id)) return null;
+  const expiresAt = new Date(Number(exp) * 1000);
+  return { invoiceId: id, expiresAt, expired: expiresAt.getTime() < Date.now() };
+}
+
+/** The invoice behind a payment link that still works, or an error that says what to do instead. */
+export async function invoiceFromPayLink(token: string) {
+  const link = readPayLink(token);
+  if (!link) throw new HttpError(404, "This payment link isn't valid.");
+  if (link.expired) throw new HttpError(410, "This payment link has expired. Sign in and open Billing to pay.", { code: "link_expired" });
+  const inv = await Invoice.findById(link.invoiceId).lean();
+  if (!inv) throw new HttpError(404, "This payment link isn't valid.");
+  return { inv: inv as unknown as InvoiceDoc, link };
+}
+
 // ─── Email ───────────────────────────────────────────────────────────────────
 
-export async function emailInvoice(inv: InvoiceDoc, kind: "bill" | "receipt", toOverride?: string) {
-  const to = toOverride || inv.buyer?.email;
+export async function emailInvoice(inv: InvoiceDoc, kind: "bill" | "receipt" | "reminder" | "overdue", toOverride?: string) {
+  // The company's billing email as it is now (it may have changed since the invoice was made), else the Company Admin.
+  const [company, admin] = await Promise.all([
+    Company.findById(inv.company).select("billing.email").lean(),
+    User.findOne({ company: inv.company, role: "COMPANY_ADMIN" }).select("name email").lean(),
+  ]);
+  const to = toOverride || company?.billing?.email || admin?.email || inv.buyer?.email;
   if (!to) return false;
-  const admin = await User.findOne({ company: inv.company, role: "COMPANY_ADMIN" }).select("name").lean();
   const pdf = await invoicePdf(inv);
+  // Bills carry a "Pay now" link that works without signing in; receipts link to Billing.
+  const pay = kind !== "receipt" && inv.status === "UNPAID" ? await payLink(inv._id) : null;
   const sent = await sendTemplateEmail({
     templateField: "invoiceTemplateId",
     to: { email: to, name: admin?.name ?? inv.buyer?.name ?? undefined },
@@ -227,9 +279,10 @@ export async function emailInvoice(inv: InvoiceDoc, kind: "bill" | "receipt", to
       period: monthIn(inv.periodStart),
       date: dateIn(inv.createdAt ?? new Date()),
       due_date: dateIn(inv.dueAt),
-      status: kind === "receipt" ? "Paid" : "Due",
+      status: { bill: "Due", receipt: "Paid", reminder: "Payment reminder", overdue: "Overdue" }[kind],
       company_name: (inv.seller as { brand?: string } | undefined)?.brand ?? "Laximo Lead CRM",
-      link: `${process.env.APP_URL ?? ""}/billing`,
+      link: pay?.url ?? `${appUrl()}/billing`,
+      link_expiry: pay ? dateIn(pay.expiresAt) : "",
     },
     attachments: [{ fileName: `${inv.number}.pdf`, content: Buffer.from(pdf), contentType: "application/pdf" }],
   });
@@ -439,4 +492,38 @@ export async function billingOverview() {
       overdue: o?.overdue ?? 0,
     };
   });
+}
+
+// ─── Alerts & reminders ──────────────────────────────────────────────────────
+
+/** For the in-app banner: the company's oldest unpaid bill. */
+export async function billAlert(company: string | null) {
+  if (!company) return null;
+  const inv = await Invoice.findOne({ company, status: "UNPAID" }).sort({ dueAt: 1 }).select("number totalPaise dueAt").lean();
+  if (!inv) return null;
+  const unpaid = await Invoice.countDocuments({ company, status: "UNPAID" });
+  return { _id: String(inv._id), number: inv.number, totalPaise: inv.totalPaise, dueAt: inv.dueAt, overdue: inv.dueAt.getTime() < Date.now(), daysLeft: Math.ceil((inv.dueAt.getTime() - Date.now()) / 86400_000), unpaid };
+}
+
+/**
+ * Daily (worker): emails a reminder 2 days before the due date and a notice the day the bill becomes overdue.
+ * Each goes once per bill.
+ */
+export async function sendBillReminders(now = new Date()) {
+  const soon = new Date(now.getTime() + 2 * 86400_000);
+  const due = await Invoice.find({ status: "UNPAID", dueAt: { $lte: soon } }).lean();
+  let sent = 0;
+  for (const raw of due) {
+    const inv = raw as unknown as InvoiceDoc;
+    const stage = inv.dueAt.getTime() < now.getTime() ? "overdue" : "before_due";
+    if ((inv.reminders ?? []).includes(stage)) continue;
+    // Mark first so a slow or failed email isn't retried every day.
+    await Invoice.updateOne({ _id: inv._id }, { $addToSet: { reminders: stage } });
+    const ok = await emailInvoice(inv, stage === "overdue" ? "overdue" : "reminder").catch((e) => {
+      console.error("[billing] reminder failed", inv.number, e.message);
+      return false;
+    });
+    if (ok) sent++;
+  }
+  return { checked: due.length, sent };
 }

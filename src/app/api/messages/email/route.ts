@@ -6,10 +6,12 @@ import { canSee, templateFilter } from "@/server/lib/scope";
 import { CampaignMessage, Contact, EmailAccount, Lead, Template } from "@/server/models";
 import { enqueueMessage } from "@/server/queue/queues";
 import { logActivity } from "@/server/services/activity.service";
+import { assertBillingOk } from "@/server/services/billing.service";
 
 /** One-to-one email (now or scheduled). Goes through the queue so retries, quotas and opt-out checks apply. */
 export const POST = authed({ feature: "email", rateLimit: { limit: 30, windowSec: 60 } }, async ({ req, user }) => {
   const b = await parseBody(req, sendEmailSchema);
+  await assertBillingOk(user);
   const lead = await Lead.findById(b.leadId).lean();
   if (!lead || !canSee(user, lead.owner)) throw notFound("Lead not found");
   if (lead.status === "DO_NOT_CONTACT") throw badRequest("This lead is marked do-not-contact");

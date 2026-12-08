@@ -13,7 +13,8 @@ export type MaintenanceJobData =
   | { kind: "enrich"; businessId: string; company?: string | null; userId?: string }
   | { kind: "sync-gmail-replies" }
   | { kind: "recover-stuck" }
-  | { kind: "monthly-invoices" };
+  | { kind: "monthly-invoices" }
+  | { kind: "bill-reminders" };
 
 const g = globalThis as unknown as { __queues?: Record<string, Queue> };
 g.__queues ??= {};
