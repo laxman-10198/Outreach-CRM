@@ -120,7 +120,7 @@ function Integrations() {
     { label: "Google Places API (New)", ok: data.googlePlaces, env: "Keys & Credentials", note: "Lead Search for every company: business search, location autocomplete, photos" },
     { label: "Password reset emails (MSG91)", ok: data.passwordResetEmail, env: "Keys & Credentials", note: "“Forgot password?” on the sign-in page emails a 6-digit code" },
     { label: "Website email discovery", ok: data.emailEnrichment, env: "ENABLE_EMAIL_ENRICHMENT", note: "Finds public contact emails on business websites" },
-    { label: "Gmail reply tracking", ok: data.gmailReplyTracking, env: "GMAIL_REPLY_TRACKING=true", note: "Needs the gmail.metadata scope in each company's OAuth client" },
+    { label: "Gmail Inbox (read lead replies)", ok: data.gmailReplyTracking, env: "GMAIL_REPLY_TRACKING=true", note: "Needs the gmail.modify scope in each company's OAuth client; reconnect Gmail afterwards" },
   ];
   return (
     <Panel title="System services" bodyClassName="p-0" className="max-w-3xl">

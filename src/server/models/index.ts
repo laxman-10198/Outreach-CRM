@@ -16,3 +16,4 @@ export * from "./credential";
 export * from "./password-reset";
 export * from "./billing";
 export * from "./platform-settings";
+export * from "./inbox-message";

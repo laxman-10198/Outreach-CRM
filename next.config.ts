@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
-  serverExternalPackages: ["mongoose", "bullmq", "ioredis", "exceljs", "nodemailer", "bcryptjs"],
+  serverExternalPackages: ["mongoose", "bullmq", "ioredis", "exceljs", "nodemailer", "bcryptjs", "imapflow", "mailparser"],
   images: {
     remotePatterns: [{ protocol: "https", hostname: "*.googleusercontent.com" }],
   },

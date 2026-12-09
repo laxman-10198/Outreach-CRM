@@ -9,7 +9,8 @@ import { keyUserById, resolveCredential } from "./credential.service";
 export type OAuthClient = { clientId: string; clientSecret: string };
 /** `client` is the OAuth client that issued the refresh token — refreshes must use the same one. */
 export type GmailCredentials = { refreshToken: string; accessToken?: string; expiresAt?: number; scope?: string; client?: OAuthClient };
-export type SmtpCredentials = { host: string; port: number; secure: boolean; username: string; password: string };
+/** imapHost/imapPort: where lead replies are read from (default: the SMTP host with "smtp." → "imap.", port 993). */
+export type SmtpCredentials = { host: string; port: number; secure: boolean; username: string; password: string; imapHost?: string; imapPort?: number };
 
 export type OutgoingEmail = {
   from: { name?: string; email: string };
@@ -19,15 +20,20 @@ export type OutgoingEmail = {
   html: string;
   text: string;
   headers?: Record<string, string>;
+  /** Gmail: keep a reply in the same conversation. */
+  threadId?: string;
 };
 
 export type SendResult = { providerMessageId: string; threadId?: string };
 
 // ─── Google OAuth ──────────────────────────────────────────────────────────
 
+export const GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify";
+
 export function gmailScopes() {
   const scopes = ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.send"];
-  if (env().GMAIL_REPLY_TRACKING) scopes.push("https://www.googleapis.com/auth/gmail.metadata");
+  // Reading lead replies into the Inbox (and trashing ones deleted there) needs gmail.modify.
+  if (env().GMAIL_REPLY_TRACKING) scopes.push(GMAIL_MODIFY);
   return scopes;
 }
 
@@ -96,7 +102,7 @@ async function accountOAuthClient(accountId: string): Promise<OAuthClient> {
   return { clientId: c.values.clientId, clientSecret: c.values.clientSecret };
 }
 
-async function gmailAccessToken(accountId: string, creds: GmailCredentials, force = false) {
+export async function gmailAccessToken(accountId: string, creds: GmailCredentials, force = false) {
   if (!force && creds.accessToken && creds.expiresAt && creds.expiresAt - 60_000 > Date.now()) return creds.accessToken;
   try {
     const client = creds.client ?? (await accountOAuthClient(accountId));
@@ -132,7 +138,7 @@ async function sendViaGmail(accountId: string, creds: GmailCredentials, m: Outgo
     fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ raw }),
+      body: JSON.stringify(m.threadId ? { raw, threadId: m.threadId } : { raw }),
       cache: "no-store",
     });
   let res = await attempt(await gmailAccessToken(accountId, creds));
@@ -222,7 +228,7 @@ export async function gmailThreadHasReply(accountId: string, threadId: string): 
   const account = await EmailAccount.findById(accountId).select("+credentials email type").lean();
   if (!account || account.type !== "GMAIL") return false;
   const creds = decryptJSON<GmailCredentials>(account.credentials);
-  if (!creds.scope?.includes("gmail.metadata")) return false;
+  if (!creds.scope?.includes("gmail.metadata") && !creds.scope?.includes(GMAIL_MODIFY)) return false;
   const token = await gmailAccessToken(accountId, creds);
   const res = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=metadata&metadataHeaders=From`,

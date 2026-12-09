@@ -101,6 +101,7 @@ export function EmailView() {
                     {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
                   </p>
                   {a.lastError && <p className="text-xs text-rose-700">{a.lastError}</p>}
+                  {a.active && a.inbox?.enabled !== false && a.inbox?.error && <p className="text-xs text-amber-700">Replies: {a.inbox.error}</p>}
                 </div>
                 <div className="w-44">
                   <div className="mb-1 flex justify-between text-xs text-muted-foreground">
@@ -124,7 +125,14 @@ export function EmailView() {
                         onBlur={(e) => Number(e.target.value) !== a.dailyLimit && update.mutate({ id: a._id, body: { dailyLimit: Number(e.target.value) } })}
                       />
                     </label>
-                    <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
+                    <label className="flex items-center gap-2 text-sm" title="Show this mailbox's lead replies in the Inbox">
+                      Read replies
+                      <Switch checked={a.inbox?.enabled !== false} onCheckedChange={(v) => update.mutate({ id: a._id, body: { inboxEnabled: v } })} aria-label="Read replies" />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      Active
+                      <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
+                    </label>
                     <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.email}?`) && remove.mutate(a._id)}>
                       <Trash2 />
                     </Button>
@@ -157,9 +165,12 @@ function SmtpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
   const qc = useQueryClient();
   const form = useForm<SmtpForm>({ resolver: zodResolver(smtpAccountSchema), defaultValues: { email: "", host: "", port: 465, secure: true, username: "", password: "", dailyLimit: 500 } });
   const save = useMutation({
-    mutationFn: (v: SmtpForm) => api.post("/api/email-accounts", v),
-    onSuccess: () => {
+    mutationFn: (v: SmtpForm) => api.post<{ imapHost: string; imapError: string | null }>("/api/email-accounts", v),
+    onSuccess: (r) => {
       toast.success("SMTP sender verified and saved");
+      if (r.imapError) {
+        toast.warning(`Sending works, but lead replies can't be read from ${r.imapHost}: ${r.imapError}. Check the IMAP server below, or that IMAP is turned on for this mailbox.`, { duration: 12000 });
+      }
       qc.invalidateQueries({ queryKey: ["email-accounts"] });
       onOpenChange(false);
       form.reset();
@@ -202,6 +213,15 @@ function SmtpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
           <label className="flex items-center gap-2 self-end pb-2 text-sm">
             <input type="checkbox" {...form.register("secure")} className="accent-[var(--primary)]" /> Use SSL/TLS (port 465)
           </label>
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            Lead replies are read into the Inbox over IMAP with the same username and password. Leave these empty to use the usual server (smtp.… → imap.…, port 993; e.g. imap.titan.email, imap.secureserver.net).
+          </p>
+          <Field label="IMAP server" error={e.imapHost?.message}>
+            <Input placeholder="Automatic" {...form.register("imapHost")} />
+          </Field>
+          <Field label="IMAP port" error={e.imapPort?.message}>
+            <Input type="number" placeholder="993" {...form.register("imapPort", { setValueAs: (v) => (v === "" ? undefined : Number(v)) })} />
+          </Field>
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

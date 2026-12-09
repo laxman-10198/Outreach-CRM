@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Building2, CalendarClock, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Receipt, Search, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, BarChart3, Building2, CalendarClock, Inbox, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Receipt, Search, Settings, ShieldCheck, Users } from "lucide-react";
 import type { Feature } from "@/lib/constants";
 import type { Me } from "@/lib/types";
 
@@ -6,7 +6,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: typeof Users;
-  badge?: "leads" | "followups";
+  badge?: "leads" | "followups" | "inbox";
   /** Hidden unless the Company Admin enabled this feature for the user. */
   feature?: Feature;
   superAdminOnly?: boolean;
@@ -21,6 +21,7 @@ export const NAV: NavItem[] = [
   { href: "/lead-search", label: "Lead Search", icon: Search, feature: "lead_search" },
   { href: "/leads", label: "Leads", icon: Users, badge: "leads", feature: "leads" },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone, feature: "campaigns" },
+  { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox", feature: "email" },
   { href: "/email", label: "Email", icon: Mail, feature: "email" },
   { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle, feature: "whatsapp" },
   { href: "/templates", label: "Templates", icon: Layers, feature: "templates" },

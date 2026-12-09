@@ -12,6 +12,7 @@ export type MessageJobData = { messageId: string };
 export type MaintenanceJobData =
   | { kind: "enrich"; businessId: string; company?: string | null; userId?: string }
   | { kind: "sync-gmail-replies" }
+  | { kind: "sync-inbox"; accountIds?: string[] }
   | { kind: "recover-stuck" }
   | { kind: "monthly-invoices" }
   | { kind: "bill-reminders" };

@@ -9,21 +9,23 @@ import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { NAV, canUseNavItem } from "./nav";
 
-type Counts = { leads: number; followups: number };
+type Counts = { leads: number; followups: number; inbox: number };
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { me, has } = useMe();
   const showLeads = has("leads");
   const showFollowUps = has("follow_ups");
+  const showInbox = has("email");
   const { data } = useQuery({
-    queryKey: ["nav-counts", showLeads, showFollowUps],
+    queryKey: ["nav-counts", showLeads, showFollowUps, showInbox],
     queryFn: async (): Promise<Counts> => {
-      const [l, f] = await Promise.all([
+      const [l, f, i] = await Promise.all([
         showLeads ? api.get<{ total: number }>("/api/leads?pageSize=1") : null,
         showFollowUps ? api.get<{ total: number }>("/api/follow-ups?range=today&pageSize=1") : null,
+        showInbox ? api.get<{ unread: number }>("/api/inbox/count").catch(() => null) : null,
       ]);
-      return { leads: l?.total ?? 0, followups: f?.total ?? 0 };
+      return { leads: l?.total ?? 0, followups: f?.total ?? 0, inbox: i?.unread ?? 0 };
     },
     enabled: !!me,
     refetchInterval: 60_000,
@@ -49,7 +51,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                 <item.icon className="size-[18px] shrink-0" />
                 <span className="flex-1">{item.label}</span>
                 {count ? (
-                  <span className={cn("rounded-full px-2 py-0.5 text-xs tabular-nums", active ? "bg-white/20" : item.badge === "followups" ? "bg-amber-400/90 text-slate-900" : "bg-white/15")}>
+                  <span className={cn("rounded-full px-2 py-0.5 text-xs tabular-nums", active ? "bg-white/20" : item.badge === "followups" ? "bg-amber-400/90 text-slate-900" : item.badge === "inbox" ? "bg-sky-400/90 text-slate-900" : "bg-white/15")}>
                     {count.toLocaleString()}
                   </span>
                 ) : null}

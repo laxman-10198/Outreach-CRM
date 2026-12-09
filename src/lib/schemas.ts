@@ -120,6 +120,9 @@ export const smtpAccountSchema = z.object({
   username: z.string().trim().min(1, "Username is required").max(200),
   password: z.string().min(1, "Password is required").max(500),
   dailyLimit: z.coerce.number().int().min(1).max(100000).default(500),
+  /** Where lead replies are read from. Empty = worked out from the SMTP host (smtp.x → imap.x, port 993). */
+  imapHost: z.string().trim().max(200).optional().or(z.literal("").transform(() => undefined)),
+  imapPort: z.preprocess((v) => (v === "" || v == null || Number.isNaN(v) ? undefined : v), z.coerce.number().int().min(1).max(65535).optional()),
 });
 
 export const emailAccountUpdateSchema = z.object({
@@ -127,6 +130,8 @@ export const emailAccountUpdateSchema = z.object({
   replyTo: z.string().max(200).optional(),
   dailyLimit: z.coerce.number().int().min(1).max(100000).optional(),
   active: z.boolean().optional(),
+  /** Read lead replies from this mailbox into the Inbox. */
+  inboxEnabled: z.boolean().optional(),
 });
 
 /** Which employees may use a company sender (email address or WhatsApp number). */
@@ -298,3 +303,10 @@ export const verifyPaymentSchema = z.object({
   razorpay_payment_id: z.string().min(1).max(100),
   razorpay_signature: z.string().min(1).max(200),
 });
+
+// ─── Inbox (lead replies) ──────────────────────────────────────────────────
+export const inboxReplySchema = z.object({
+  body: z.string().trim().min(1, "Write a message").max(20_000),
+});
+
+export const inboxUpdateSchema = z.object({ read: z.boolean() });

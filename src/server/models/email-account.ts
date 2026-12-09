@@ -20,6 +20,17 @@ const emailAccountSchema = new Schema(
      */
     access: { type: String, enum: ["ALL", "SELECTED"], default: "ALL" },
     allowedUsers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
+    /** Reading lead replies into the CRM Inbox (IMAP for SMTP senders, the Gmail API for Gmail). */
+    inbox: {
+      enabled: { type: Boolean, default: true },
+      lastSyncAt: Date,
+      /** Highest IMAP UID already looked at, valid while the folder's UIDVALIDITY stays the same. */
+      lastUid: Number,
+      uidValidity: String,
+      /** Gmail: newest message time already looked at (ms). */
+      gmailAfter: Number,
+      error: String,
+    },
   },
   { timestamps: true },
 );

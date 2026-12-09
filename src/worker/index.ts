@@ -15,10 +15,9 @@ import {
   type MessageJobData,
 } from "@/server/queue/queues";
 import { runCampaignTick } from "@/server/services/campaign.service";
-import { gmailThreadHasReply } from "@/server/services/email.service";
 import { chargeUsage, createMonthlyInvoices, sendBillReminders } from "@/server/services/billing.service";
 import { enrichBusinessEmail } from "@/server/services/enrich.service";
-import { handleEmailEvent } from "@/server/services/events.service";
+import { syncAllInboxes, syncInbox } from "@/server/services/inbox.service";
 import { MAX_ATTEMPTS, processMessage } from "@/server/services/sender.service";
 import { releaseQuota, reserveQuota } from "@/server/services/quota.service";
 import { EmailAccount, WhatsappAccount } from "@/server/models";
@@ -92,22 +91,13 @@ async function main() {
         );
         return { recovered: r.modifiedCount, failed: f.modifiedCount };
       }
-      if (d.kind === "sync-gmail-replies") {
-        if (!env().GMAIL_REPLY_TRACKING) return { skipped: true };
-        const since = new Date(Date.now() - 14 * 86400_000);
-        const pending = await CampaignMessage.find({ channel: "EMAIL", threadId: { $ne: null }, repliedAt: null, sentAt: { $gte: since } })
-          .select("_id threadId emailAccount providerMessageId")
-          .limit(300)
-          .lean();
-        let replies = 0;
-        for (const m of pending) {
-          if (await gmailThreadHasReply(String(m.emailAccount), m.threadId!).catch(() => false)) {
-            await handleEmailEvent({ providerMessageId: m.providerMessageId!, event: "replied" });
-            replies++;
-          }
-        }
-        return { checked: pending.length, replies };
+      if (d.kind === "sync-inbox") {
+        // Lead replies → the CRM Inbox (also marks campaign messages as replied).
+        if (!d.accountIds) return syncAllInboxes();
+        return Promise.all(d.accountIds.map((id) => syncInbox(id)));
       }
+      // Replaced by sync-inbox (which reads the replies themselves); old jobs still in Redis do nothing.
+      if (d.kind === "sync-gmail-replies") return { skipped: true };
     },
     { connection: bullConnection(), concurrency: 4 },
   );
@@ -117,7 +107,8 @@ async function main() {
   await maintenanceQueue().upsertJobScheduler("monthly-invoices", { pattern: "0 6 1 * *", tz: "Asia/Kolkata" }, { name: "monthly-invoices", data: { kind: "monthly-invoices" } });
   // Payment reminders: 2 days before the due date, and when a bill becomes overdue (10:00 IST daily).
   await maintenanceQueue().upsertJobScheduler("bill-reminders", { pattern: "0 10 * * *", tz: "Asia/Kolkata" }, { name: "bill-reminders", data: { kind: "bill-reminders" } });
-  await maintenanceQueue().upsertJobScheduler("sync-gmail-replies", { every: 10 * 60_000 }, { name: "sync-gmail-replies", data: { kind: "sync-gmail-replies" } });
+  await maintenanceQueue().removeJobScheduler("sync-gmail-replies").catch(() => undefined);
+  await maintenanceQueue().upsertJobScheduler("sync-inbox", { every: 3 * 60_000 }, { name: "sync-inbox", data: { kind: "sync-inbox" } });
 
   for (const w of [campaigns, messages, maintenance]) {
     w.on("failed", (job, err) => console.error(`[worker:${w.name}] job ${job?.id} failed:`, err.message));
