@@ -11,7 +11,7 @@
     "worker": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local src/worker/index.ts",
     "worker:dev": "tsx watch --env-file-if-exists=.env --env-file-if-exists=.env.local src/worker/index.ts",
     "seed": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/seed.ts",
-    "build:worker": "esbuild src/worker/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/worker.cjs --log-level=warning --external:kerberos --external:@mongodb-js/zstd --external:snappy --external:mongodb-client-encryption --external:aws4 --external:@aws-sdk/credential-providers --external:gcp-metadata --external:socks --external:msgpackr-extract"
+    "build:worker": "esbuild src/worker/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/worker.cjs --log-level=warning --external:kerberos --external:@mongodb-js/zstd --external:snappy --external:mongodb-client-encryption --external:aws4 --external:@aws-sdk/credential-providers --external:gcp-metadata --external:msgpackr-extract"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
