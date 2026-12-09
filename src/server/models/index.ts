@@ -15,3 +15,4 @@ export * from "./audit-log";
 export * from "./credential";
 export * from "./password-reset";
 export * from "./billing";
+export * from "./platform-settings";

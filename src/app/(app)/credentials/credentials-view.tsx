@@ -41,6 +41,7 @@ export function CredentialsView() {
       />
 
       {me?.role === "USER" && <ModeBanner own={own} />}
+      {isSuperAdmin && <SystemEmailChoice />}
 
       {/* Two independent columns (1st, 3rd… left; 2nd, 4th… right) so a short card isn't stretched to its tall neighbour
           and the next card sits right under it. */}
@@ -69,6 +70,84 @@ export function CredentialsView() {
       {!isSuperAdmin && (has("email") || has("whatsapp")) && <SendingAccounts level={isCompanyAdmin ? "COMPANY" : "USER"} own={own} />}
       {isCompanyAdmin && <UrlsToRegister />}
     </div>
+  );
+}
+
+type SystemEmailState = { chosen: "smtp" | "msg91" | null; inUse: "smtp" | "msg91" | null; ready: { smtp: boolean; msg91: boolean } };
+
+const SYSTEM_EMAIL_OPTIONS = [
+  { id: "smtp", title: "Own SMTP mailbox", hint: "Your domain mailbox (GoDaddy / Titan, Google Workspace…). Fill in the System email card below." },
+  { id: "msg91", title: "MSG91", hint: "MSG91 email templates. Fill in the MSG91 card below and verify your sending domain there." },
+] as const;
+
+/** Super Admin: pick which service sends password-reset codes and invoices. Falls back to the other one if the chosen one isn't set up. */
+function SystemEmailChoice() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["system-email"], queryFn: () => api.get<SystemEmailState>("/api/settings/system-email") });
+  const save = useMutation({
+    mutationFn: (provider: "smtp" | "msg91") => api.put("/api/settings/system-email", { provider }),
+    onSuccess: () => {
+      toast.success("Saved — system emails will use this service");
+      qc.invalidateQueries({ queryKey: ["system-email"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!data) return <Skeleton className="h-32" />;
+  const selected = data.chosen ?? data.inUse;
+  const name = (p: "smtp" | "msg91") => (p === "smtp" ? "own SMTP mailbox" : "MSG91");
+
+  return (
+    <Panel>
+      <div className="space-y-3 p-5">
+        <div className="flex items-start gap-3">
+          <Mail className="mt-0.5 size-5 text-primary" />
+          <div>
+            <p className="font-semibold">Send system emails with</p>
+            <p className="text-sm text-muted-foreground">Password-reset codes, bills, receipts and payment reminders.</p>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {SYSTEM_EMAIL_OPTIONS.map((o) => {
+            const active = selected === o.id;
+            return (
+              <button
+                key={o.id}
+                type="button"
+                disabled={save.isPending}
+                onClick={() => !active && save.mutate(o.id)}
+                className={cn(
+                  "rounded-lg border p-3 text-left transition-colors",
+                  active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-medium">
+                    <span className={cn("size-3.5 rounded-full border-2", active ? "border-primary bg-primary" : "border-muted-foreground/40")} />
+                    {o.title}
+                  </span>
+                  {data.ready[o.id] ? (
+                    <span className="flex items-center gap-1 text-xs text-emerald-600"><CheckCircle2 className="size-3.5" /> Set up</span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-xs text-muted-foreground"><XCircle className="size-3.5" /> Not set up</span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">{o.hint}</p>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-sm">
+          {data.inUse ? (
+            <>
+              Sending now with <span className="font-semibold">{name(data.inUse)}</span>
+              {data.chosen && data.chosen !== data.inUse && <span className="text-amber-700"> — {name(data.chosen)} isn&apos;t set up yet, so the other one is used.</span>}
+            </>
+          ) : (
+            <span className="text-amber-700">Neither service is set up, so password-reset codes and bills can&apos;t be emailed yet.</span>
+          )}
+        </p>
+      </div>
+    </Panel>
   );
 }
 
@@ -111,7 +190,10 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
   const [editing, setEditing] = useState(false);
   const showForm = editing || !saved.set;
 
-  const done = () => qc.invalidateQueries({ queryKey: ["credentials"] });
+  const done = () => {
+    qc.invalidateQueries({ queryKey: ["credentials"] });
+    qc.invalidateQueries({ queryKey: ["system-email"] });
+  };
   const save = useMutation({
     mutationFn: () => api.put(`/api/credentials/${row.provider}`, { scope, values }),
     onSuccess: () => (toast.success(`${meta.label} saved`), setValues({}), setEditing(false), done()),

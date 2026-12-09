@@ -196,7 +196,7 @@ export const CREDENTIAL_MODE_META: Record<CredentialMode, { label: string; descr
 export const CREDENTIAL_SCOPES = ["PLATFORM", "COMPANY", "USER"] as const;
 export type CredentialScope = (typeof CREDENTIAL_SCOPES)[number];
 
-export const CREDENTIAL_PROVIDERS = ["google_places", "msg91_email", "razorpay", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
+export const CREDENTIAL_PROVIDERS = ["google_places", "system_smtp", "msg91_email", "razorpay", "google_oauth", "whatsapp_webhook", "email_webhook"] as const;
 export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number];
 
 export type CredentialField = { key: string; label: string; secret: boolean; placeholder?: string; optional?: boolean; hint?: string };
@@ -242,6 +242,32 @@ export const CREDENTIAL_META: Record<
       link: "https://console.cloud.google.com/apis/library/places.googleapis.com",
       linkLabel: "Open Places API (New) in Google Cloud",
       note: "Use “Places API (New)”, not the older “Places API”, or searches fail with “API not enabled”.",
+    },
+  },
+  system_smtp: {
+    label: "System email (SMTP): password reset & invoices",
+    description:
+      "Sends password-reset codes and monthly invoices from your own mailbox (GoDaddy / Titan, Google Workspace, Zoho…). Used instead of MSG91 when set up. We test the connection before saving.",
+    fields: [
+      { key: "host", label: "SMTP host", secret: false, placeholder: "smtp.titan.email", hint: "Titan / GoDaddy Professional Email (Titan): smtp.titan.email. Older GoDaddy email: smtpout.secureserver.net." },
+      { key: "port", label: "Port", secret: false, placeholder: "465", hint: "465 (SSL) is recommended. 587 also works (STARTTLS)." },
+      { key: "username", label: "Username (full email address)", secret: false, placeholder: "no-reply@yourdomain.com" },
+      { key: "password", label: "Mailbox password", secret: true },
+      { key: "fromEmail", label: "From address", secret: false, optional: true, placeholder: "Same as the username", hint: "Leave empty to send from the username. Most providers only allow the mailbox's own address." },
+      { key: "fromName", label: "From name", secret: false, optional: true, placeholder: "Laximo Lead Generation" },
+    ],
+    level: "PLATFORM",
+    helpUrl: "https://support.titan.email/hc/en-us/articles/900000215446",
+    guide: {
+      steps: [
+        "Create (or pick) a mailbox to send from, e.g. no-reply@yourdomain.com, in GoDaddy → My Products → Email & Office. Note its password (use Reset password there if you don't know it).",
+        "Check which email you have: if your domain's MX records point to titan.email (mx1.titan.email), use host smtp.titan.email. If they point to secureserver.net, use smtpout.secureserver.net.",
+        "Enter the host, port 465, the full email address as the username and the mailbox password below, and click Save platform key. We sign in to the mailbox to check the details before saving.",
+        "Test it: sign out, click “Forgot password?” on the sign-in page and enter your email. The code should arrive within a minute (check spam the first time).",
+      ],
+      link: "https://support.titan.email/hc/en-us/articles/900000215446",
+      linkLabel: "Titan SMTP settings",
+      note: "Titan and GoDaddy limit how many emails a mailbox sends per day (a few hundred). That's plenty for password resets and monthly invoices; use your company sender accounts for campaigns.",
     },
   },
   msg91_email: {

@@ -199,6 +199,13 @@ export async function saveCredential(provider: CredentialProvider, scope: Creden
     if (v.length > 2000) throw new HttpError(400, `${f.label} is too long`);
     values[f.key] = v;
   }
+  if (provider === "system_smtp") {
+    const port = Number(values.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "Port must be a number, e.g. 465");
+    // Sign in to the mailbox before saving, so a wrong password shows up now rather than when someone needs a reset code.
+    const { verifySmtp } = await import("./email.service");
+    await verifySmtp({ host: values.host, port, secure: port === 465, username: values.username, password: values.password });
+  }
   const hints = Object.fromEntries(meta.fields.filter((f) => values[f.key]).map((f) => [f.key, mask(values[f.key])]));
   await Credential.findOneAndUpdate(
     { provider, scope, owner },

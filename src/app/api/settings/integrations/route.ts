@@ -2,6 +2,7 @@ import { authed } from "@/server/lib/api";
 import { isSuperAdmin } from "@/server/lib/auth";
 import { env } from "@/server/lib/env";
 import { resolveCredential } from "@/server/services/credential.service";
+import { systemEmailProvider } from "@/server/services/mail.service";
 
 /**
  * Super Admin: which system services are configured (booleans only — secrets never leave the server).
@@ -16,7 +17,7 @@ export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ user }) => {
   if (!isSuperAdmin(user)) return { webhookUrls };
   return {
     googlePlaces: Boolean(await resolveCredential("google_places")),
-    passwordResetEmail: Boolean(await resolveCredential("msg91_email")),
+    passwordResetEmail: Boolean((await systemEmailProvider()).provider),
     emailEnrichment: env().ENABLE_EMAIL_ENRICHMENT,
     gmailReplyTracking: env().GMAIL_REPLY_TRACKING,
   };
