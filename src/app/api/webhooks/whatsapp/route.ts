@@ -4,6 +4,8 @@ import { hmacHex, safeEqual } from "@/server/lib/crypto";
 import { User, WhatsappAccount } from "@/server/models";
 import { companyCredentials } from "@/server/services/credential.service";
 import { handleWhatsappInbound, handleWhatsappStatus } from "@/server/services/events.service";
+import { applyStatus, recordInbound } from "@/server/services/conversation.service";
+import type { InboundWebhookMessage } from "@/server/lib/whatsapp-rules";
 
 /**
  * One callback URL for every company: each company registers it in its own Meta app with its own
@@ -27,8 +29,9 @@ type WebhookBody = {
       field?: string;
       value?: {
         metadata?: { phone_number_id?: string };
+        contacts?: { wa_id?: string; profile?: { name?: string } }[];
         statuses?: Parameters<typeof handleWhatsappStatus>[0][];
-        messages?: Parameters<typeof handleWhatsappInbound>[0][];
+        messages?: InboundWebhookMessage[];
       };
     }[];
   }[];
@@ -56,15 +59,26 @@ export async function POST(req: NextRequest) {
   try {
     const members = await User.find({ company: signer.company }).distinct("_id");
     const owners = new Set(members.map(String));
-    const numbers = new Set(
-      (await WhatsappAccount.find({ createdBy: { $in: members } }).select("phoneNumberId").lean()).map((a) => a.phoneNumberId),
-    );
+    const accounts = await WhatsappAccount.find({ $or: [{ createdBy: { $in: members } }, ...(signer.company ? [{ company: signer.company }] : [])] })
+      .select("_id phoneNumberId company createdBy assignedUser")
+      .lean();
+    const byNumber = new Map(accounts.map((a) => [a.phoneNumberId, a]));
     for (const entry of body.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const number = change.value?.metadata?.phone_number_id;
-        if (!number || !numbers.has(number)) continue; // not one of this company's numbers
-        for (const s of change.value?.statuses ?? []) await handleWhatsappStatus(s, owners);
-        for (const m of change.value?.messages ?? []) await handleWhatsappInbound(m, owners);
+        const account = number ? byNumber.get(number) : undefined;
+        if (!account) continue; // not one of this company's numbers
+        const names = new Map((change.value?.contacts ?? []).map((c) => [c.wa_id ?? "", c.profile?.name]));
+        // Each event is handled on its own so one bad event can't drop the rest of the batch.
+        for (const s of change.value?.statuses ?? []) {
+          await handleWhatsappStatus(s, owners).catch((e) => console.error("[webhook:whatsapp] status", e));
+          await applyStatus(s).catch((e) => console.error("[webhook:whatsapp] chat status", e));
+        }
+        for (const m of change.value?.messages ?? []) {
+          // Chat first: it creates the conversation; the lead timeline / opt-out handling follows.
+          const fresh = await recordInbound(account, m, names.get(m.from) ?? undefined).catch((e) => (console.error("[webhook:whatsapp] chat", e), true));
+          if (fresh) await handleWhatsappInbound(m, owners).catch((e) => console.error("[webhook:whatsapp] inbound", e));
+        }
       }
     }
   } catch (e) {

@@ -30,6 +30,7 @@ import { Stars } from "@/components/common/stars";
 import { ActivityTimeline } from "@/components/leads/activity-timeline";
 import { ComposeEmailDialog } from "@/components/leads/compose-email-dialog";
 import { ComposeWhatsappDialog } from "@/components/leads/compose-whatsapp-dialog";
+import { AssignLeadsDialog } from "@/components/leads/assign-leads-dialog";
 import { LeadThumb } from "@/components/leads/lead-dialogs";
 import { PlaceDetailsDialog, type PlaceBasics } from "@/components/search/place-details-dialog";
 import { Button } from "@/components/ui/button";
@@ -45,9 +46,10 @@ import type { ActivityItem } from "@/lib/types";
 type LeadDetail = {
   lead: { _id: string; name: string; status: LeadStatus; score: number; category?: string; city?: string; country?: string; phone?: string; email?: string; website?: string; rating?: number; reviewCount?: number; photoName?: string; notes?: string; tags?: string[]; source: string; createdAt: string; lastContactedAt?: string; owner?: { _id: string; name: string } | null };
   business: { address?: string; googleMapsUrl?: string; googlePlaceId?: string; emailSource?: string; photoName?: string; priceLevel?: string } | null;
-  contacts: { _id: string; name?: string; email?: string; phone?: string; isPrimary: boolean; emailOptOut: boolean; whatsappOptOut: boolean; lastInboundWhatsAppAt?: string }[];
+  contacts: { _id: string; name?: string; email?: string; phone?: string; isPrimary: boolean; emailOptOut: boolean; whatsappOptOut: boolean; lastInboundWhatsAppAt?: string; whatsappOptInAt?: string; whatsappOptInSource?: string }[];
   followUps: { _id: string; title: string; notes?: string; dueAt: string; status: "PENDING" | "DONE" | "CANCELLED"; assignee?: { name: string } }[];
   messageCounts: Record<string, number>;
+  whatsappChats: { id: string; unread: number; lastMessageAt: string | null; number: string | null }[];
 };
 
 export function LeadDetail() {
@@ -60,6 +62,8 @@ export function LeadDetail() {
   const [editOpen, setEditOpen] = useState(false);
   const [followOpen, setFollowOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [consentSource, setConsentSource] = useState("VERBAL");
 
   const detail = useQuery({ queryKey: ["lead", id], queryFn: () => api.get<LeadDetail>(`/api/leads/${id}`) });
   const activity = useInfiniteQuery({
@@ -123,7 +127,7 @@ export function LeadDetail() {
     );
   }
 
-  const { lead, business, contacts, followUps, messageCounts } = detail.data;
+  const { lead, business, contacts, followUps, messageCounts, whatsappChats } = detail.data;
   const placeBasics: PlaceBasics = {
     placeId: business?.googlePlaceId,
     name: lead.name,
@@ -165,7 +169,12 @@ export function LeadDetail() {
             {lead.city && <span>· {[lead.city, lead.country].filter(Boolean).join(", ")}</span>}
             <span>· Score {lead.score}</span>
             <span>· Added {formatDistanceToNow(new Date(lead.createdAt), { addSuffix: true })}</span>
-            {isAdmin && lead.owner && <span className="text-violet-700">· by {lead.owner.name}</span>}
+            {lead.owner && <span className="text-violet-700">· Assigned to {lead.owner.name}</span>}
+            {isAdmin && (
+              <button type="button" className="font-medium text-primary hover:underline" onClick={() => setAssignOpen(true)}>
+                {lead.owner ? "Reassign" : "Assign"}
+              </button>
+            )}
           </div>
           <button type="button" onClick={() => setShowPlace(true)} className="mt-1 text-sm font-medium text-primary hover:underline">
             View full details
@@ -264,6 +273,58 @@ export function LeadDetail() {
               <MiniStat label="WhatsApp" value={messageCounts.WHATSAPP ?? 0} />
               <MiniStat label="Last contact" value={lead.lastContactedAt ? formatDistanceToNow(new Date(lead.lastContactedAt), { addSuffix: true }) : "Never"} small />
             </div>
+            {has("whatsapp") && (
+              <div className="mt-4 space-y-2 border-t pt-3 text-sm">
+                {whatsappChats.map((c) => (
+                  <Link key={c.id} href={`/whatsapp-inbox?c=${c.id}`} className="flex items-center gap-2 rounded-lg bg-green-50 px-3 py-2 text-green-800 hover:bg-green-100">
+                    <MessageCircle className="size-4" />
+                    <span className="flex-1">WhatsApp chat{c.number ? ` on ${c.number}` : ""}</span>
+                    {c.unread > 0 && <span className="rounded-full bg-green-600 px-1.5 text-xs text-white">{c.unread}</span>}
+                    <span className="text-xs">Open →</span>
+                  </Link>
+                ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-slate-700">WhatsApp consent:</span>
+                  {primary?.whatsappOptOut ? (
+                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700">Opted out</span>
+                  ) : primary?.whatsappOptInAt ? (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                      Opted in {format(new Date(primary.whatsappOptInAt), "PP")} · {(primary.whatsappOptInSource ?? "other").replace(/_/g, " ").toLowerCase()}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Not recorded</span>
+                  )}
+                </div>
+                {has("leads") && primary && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!primary.whatsappOptInAt || primary.whatsappOptOut ? (
+                      <>
+                        <SimpleSelect
+                          className="h-8 w-40"
+                          aria-label="Consent source"
+                          value={consentSource}
+                          onChange={(v) => setConsentSource(v || "VERBAL")}
+                          options={[
+                            { value: "VERBAL", label: "Verbal / call" },
+                            { value: "WEBSITE_FORM", label: "Website form" },
+                            { value: "IMPORT", label: "Imported list" },
+                            { value: "OTHER", label: "Other" },
+                          ]}
+                        />
+                        <Button size="sm" variant="outline" disabled={update.isPending} onClick={() => update.mutate({ whatsappConsent: { status: "OPTED_IN", source: consentSource } })}>
+                          Record opt-in
+                        </Button>
+                      </>
+                    ) : null}
+                    {!primary.whatsappOptOut && (
+                      <Button size="sm" variant="ghost" className="text-rose-700" disabled={update.isPending} onClick={() => confirm("Record that this contact opted out of WhatsApp? No more WhatsApp messages will be sent to them.") && update.mutate({ whatsappConsent: { status: "OPTED_OUT" } })}>
+                        Record opt-out
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </Panel>
 
           <Panel title="Follow-ups" icon={<CalendarClock className="size-4 text-muted-foreground" />}>
@@ -321,6 +382,7 @@ export function LeadDetail() {
       <ComposeEmailDialog open={compose === "email"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, email: lead.email, category: lead.category }} />
       <ComposeWhatsappDialog open={compose === "whatsapp"} onOpenChange={(o) => !o && setCompose(null)} lead={{ _id: lead._id, name: lead.name, phone: lead.phone }} />
       <EditContactDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} onSave={(b) => update.mutateAsync(b).then(() => setEditOpen(false))} />
+      {isAdmin && <AssignLeadsDialog open={assignOpen} onOpenChange={setAssignOpen} leadIds={[lead._id]} onDone={refresh} />}
       <FollowUpDialog open={followOpen} onOpenChange={setFollowOpen} leadId={lead._id} onDone={refresh} />
     </div>
   );

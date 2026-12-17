@@ -18,6 +18,13 @@ export const POST = authed({ feature: "leads", rateLimit: { limit: 30, windowSec
     await audit(req, user.id, "leads.bulk_status", "lead", undefined, { count: ids.length, status });
     return { changed };
   }
+  if (action === "tag") {
+    const tags = [...new Set(body.tags ?? [])];
+    if (!tags.length) throw badRequest("Enter at least one tag");
+    const { modifiedCount } = await Lead.updateMany({ _id: { $in: ids } }, { $addToSet: { tags: { $each: tags } } });
+    await audit(req, user.id, "leads.bulk_tag", "lead", undefined, { count: ids.length, tags });
+    return { changed: modifiedCount };
+  }
   // Businesses are kept: they're the de-duplication memory, so a deleted lead isn't re-created by accident as "new".
   const { deletedCount } = await Lead.deleteMany({ _id: { $in: ids } });
   await Promise.all([

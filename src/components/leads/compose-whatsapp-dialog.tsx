@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useTemplates, useWhatsappAccounts } from "@/hooks/use-resources";
+import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api-client";
 
 /**
@@ -21,6 +22,7 @@ import { api } from "@/lib/api-client";
 export function ComposeWhatsappDialog({ open, onOpenChange, lead }: { open: boolean; onOpenChange: (o: boolean) => void; lead: { _id: string; name: string; phone?: string } | null }) {
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
+  const { me } = useMe();
   const templates = useTemplates("WHATSAPP", true);
   const [picked, setAccountId] = useState("");
   const [mode, setMode] = useState<"template" | "text">("template");
@@ -28,7 +30,9 @@ export function ComposeWhatsappDialog({ open, onOpenChange, lead }: { open: bool
   const [text, setText] = useState("");
   const [when, setWhen] = useState("");
 
-  const accountId = picked || accounts.data?.find((a) => a.active)?._id || "";
+  // Default: the number assigned to me, else the first active one.
+  const active = accounts.data?.filter((a) => a.active) ?? [];
+  const accountId = picked || active.find((a) => a.assignedUser && a.assignedUser === me?.id)?._id || active[0]?._id || "";
 
   const send = useMutation({
     mutationFn: () =>

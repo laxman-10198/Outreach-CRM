@@ -18,6 +18,8 @@ const companySchema = new Schema(
       email: String,
       phone: String,
     },
+    /** Round-robin lead assignment: the employee who got the last lead, so the next batch continues the rotation. */
+    roundRobinLastUser: { type: Schema.Types.ObjectId, ref: "User", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },

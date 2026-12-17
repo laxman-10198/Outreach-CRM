@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CREDENTIAL_MODES, FEATURES, LEAD_STATUSES, ROLES } from "./constants";
+import { CREDENTIAL_MODES, FEATURES, LEAD_STATUSES, ROLES, WA_INBOX_VIEWS } from "./constants";
 
 // Shared by React Hook Form (client) and route handlers (server).
 
@@ -65,12 +65,60 @@ export const leadUpdateSchema = z.object({
   email: z.email().optional().or(z.literal("")),
   phone: z.string().max(40).optional(),
   website: z.string().max(300).optional(),
+  /** Record WhatsApp consent for the primary contact. */
+  whatsappConsent: z
+    .object({
+      status: z.enum(["OPTED_IN", "OPTED_OUT"]),
+      source: z.enum(["WEBSITE_FORM", "IMPORT", "VERBAL", "OTHER"]).default("OTHER"),
+    })
+    .optional(),
 });
 
 export const bulkLeadSchema = z.object({
   ids: z.array(objectId).min(1).max(5000),
-  action: z.enum(["status", "delete"]),
+  action: z.enum(["status", "delete", "tag"]),
   status: z.enum(LEAD_STATUSES).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+});
+
+/**
+ * Assign leads to employees. One employee: all of them go to that person. Several with "round_robin":
+ * dealt out in turn, continuing the company's rotation from the last batch.
+ */
+export const leadAssignSchema = z.object({
+  ids: z.array(objectId).min(1).max(5000),
+  userIds: z.array(objectId).min(1, "Pick at least one employee").max(100),
+  mode: z.enum(["single", "round_robin"]).default("single"),
+});
+
+// ─── WhatsApp inbox ────────────────────────────────────────────────────────
+
+export const waAssignNumberSchema = z.object({ userId: objectId.nullable() });
+
+export const waConversationQuerySchema = z.object({
+  view: z.enum(WA_INBOX_VIEWS).default("all"),
+  q: z.string().trim().max(100).optional(),
+  inMessages: z.stringbool().optional(),
+  employee: objectId.optional(),
+  account: objectId.optional(),
+  leadStatus: z.enum(LEAD_STATUSES).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(30),
+});
+
+export const waSendSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text"), text: z.string().trim().min(1, "Type a message").max(4096), replyTo: z.string().max(200).optional() }),
+  z.object({ type: z.literal("template"), templateId: objectId }),
+  z.object({ type: z.literal("note"), text: z.string().trim().min(1, "Write a note").max(4000) }),
+]);
+
+export const waConversationPatchSchema = z.object({
+  archived: z.boolean().optional(),
+  read: z.literal(true).optional(),
+  /** null = unassign (admins). Employees may only pass their own id to claim an unassigned chat. */
+  assignedUser: objectId.nullable().optional(),
 });
 
 export const exportSchema = z.object({

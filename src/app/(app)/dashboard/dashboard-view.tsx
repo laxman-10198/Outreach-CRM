@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { ChevronRight, Download, FileUp, Filter, Mail, Megaphone, MessageCircle, Phone, Search, Send, Store, UserPlus, Users } from "lucide-react";
+import { ChevronRight, Download, FileUp, Filter, Mail, Megaphone, MessageCircle, MessagesSquare, Phone, Search, Send, Store, UserPlus, Users } from "lucide-react";
 import { CampaignStatusBadge, ChannelBadge } from "@/components/common/badges";
 import { Panel } from "@/components/common/card-section";
 import { KpiCard } from "@/components/common/kpi-card";
@@ -19,6 +19,7 @@ import { AdminDashboard } from "./admin-dashboard";
 
 type Dashboard = {
   kpis: { totalLeads: number; withPhone: number; withEmail: number; newThisWeek: number; campaigns: number; messagesSent: number; replies: number };
+  whatsapp: { conversations: number; unreadChats: number; receivedToday: number; sentToday: number } | null;
   statusBreakdown: Record<string, number>;
   followUpsDue: { _id: string; title: string; dueAt: string; lead?: { _id: string; name: string } }[];
   recentCampaigns: CampaignRow[];
@@ -61,6 +62,15 @@ function UserDashboard() {
         <KpiCard icon={Send} value={k?.messagesSent} label="Messages Sent" tone="teal" loading={isLoading} />
         <KpiCard icon={Filter} value={k?.replies} label="Responses" tone="lime" loading={isLoading} />
       </div>
+
+      {data?.whatsapp && (
+        <Link href="/whatsapp-inbox" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <KpiCard icon={MessagesSquare} value={data.whatsapp.conversations} label="WhatsApp Chats" tone="green" />
+          <KpiCard icon={MessagesSquare} value={data.whatsapp.unreadChats} label="Unread Chats" tone="orange" />
+          <KpiCard icon={MessagesSquare} value={data.whatsapp.receivedToday} label="Received Today" tone="teal" />
+          <KpiCard icon={Send} value={data.whatsapp.sentToday} label="Sent Today" tone="blue" />
+        </Link>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel title="Recent Campaigns" icon={<Megaphone className="size-4 text-violet-600" />} actions={<Link href="/campaigns" className="text-sm font-medium text-primary hover:underline">View all →</Link>} bodyClassName="p-0">

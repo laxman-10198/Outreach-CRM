@@ -8,7 +8,7 @@ import mongoose from "mongoose";
 import { connectDB } from "@/server/lib/db";
 import { SALES_TEMPLATES } from "@/lib/sales-templates";
 import { FEATURES, type Feature } from "@/lib/constants";
-import { Activity, Business, Campaign, CampaignMessage, Company, Counter, FollowUp, Lead, Template, User } from "@/server/models";
+import { Activity, Business, Campaign, CampaignMessage, Company, Counter, FollowUp, Lead, Template, User, WhatsappAccount } from "@/server/models";
 
 /** Old 5-role model → Super Admin + Users with features matching what they could do before. */
 const LEGACY_FEATURES: Record<string, Feature[]> = {
@@ -129,6 +129,7 @@ async function main() {
   await assignDefaultCompany(process.env.SEED_DEFAULT_COMPANY?.trim() || "Laximo Tech Solutions", (superAdmin ?? admin)._id);
   await backfillTemplateCompanies();
   await backfillLeadPhotos();
+  await backfillWhatsappCompanies();
 
   // Unique indexes (and dropping the old one-lead-per-business index) once data is in shape.
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
@@ -172,3 +173,17 @@ main().catch((e) => {
   console.error(e);
   process.exit(1);
 });
+
+/** WhatsApp numbers added before chats existed: record the company they belong to (from whoever added them). */
+async function backfillWhatsappCompanies() {
+  const numbers = await WhatsappAccount.find({ $or: [{ company: null }, { company: { $exists: false } }] }).select("_id createdBy").lean();
+  let n = 0;
+  for (const a of numbers) {
+    const owner = a.createdBy ? await User.findById(a.createdBy).select("company").lean() : null;
+    if (owner?.company) {
+      await WhatsappAccount.updateOne({ _id: a._id }, { $set: { company: owner.company } });
+      n++;
+    }
+  }
+  if (n) console.log(`✓ Linked ${n} WhatsApp number(s) to their company`);
+}

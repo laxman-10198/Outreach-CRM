@@ -5,7 +5,7 @@ import type { SessionUser } from "@/server/lib/auth";
 import { badRequest, notFound } from "@/server/lib/errors";
 import { canSee } from "@/server/lib/scope";
 import { normalizeEmail, normalizePhone, websiteDomain } from "@/server/lib/normalize";
-import { Activity, Business, CampaignMessage, Contact, FollowUp, Lead } from "@/server/models";
+import { Activity, Business, CampaignMessage, Contact, FollowUp, Lead, WaConversation } from "@/server/models";
 import { logActivity } from "@/server/services/activity.service";
 import { changeLeadStatus, hasContactDetails, syncLeadFromBusiness } from "@/server/services/lead.service";
 
@@ -20,13 +20,24 @@ export const GET = authed<{ id: string }>({}, async ({ user, params }) => {
   const lead = await Lead.findById(params.id).populate("owner", "name").lean();
   const ownerId = (lead?.owner as { _id?: unknown } | null)?._id;
   if (!lead || !canSee(user, ownerId)) throw notFound("Lead not found");
-  const [business, contacts, followUps, messageCounts] = await Promise.all([
+  const [business, contacts, followUps, messageCounts, chats] = await Promise.all([
     Business.findById(lead.business).lean(),
     Contact.find({ lead: lead._id }).sort({ isPrimary: -1 }).lean(),
     FollowUp.find({ lead: lead._id }).sort({ dueAt: 1 }).populate("assignee", "name").lean(),
     CampaignMessage.aggregate([{ $match: { lead: lead._id } }, { $group: { _id: "$channel", n: { $sum: 1 } } }]),
+    WaConversation.find({ lead: lead._id }).sort({ lastMessageAt: -1 }).select("_id unreadCount lastMessageAt whatsappAccount").populate("whatsappAccount", "name displayPhone").lean(),
   ]);
-  return { lead, business, contacts, followUps, messageCounts: Object.fromEntries(messageCounts.map((m) => [m._id, m.n])) };
+  return {
+    lead,
+    business,
+    contacts,
+    followUps,
+    messageCounts: Object.fromEntries(messageCounts.map((m) => [m._id, m.n])),
+    whatsappChats: chats.map((c) => {
+      const a = c.whatsappAccount as unknown as { name?: string; displayPhone?: string } | null;
+      return { id: String(c._id), unread: c.unreadCount ?? 0, lastMessageAt: c.lastMessageAt ?? null, number: a?.displayPhone ?? a?.name ?? null };
+    }),
+  };
 });
 
 export const PATCH = authed<{ id: string }>({ feature: "leads" }, async ({ req, user, params }) => {
@@ -47,6 +58,26 @@ export const PATCH = authed<{ id: string }>({ feature: "leads" }, async ({ req, 
   if (body.notes !== undefined) leadSet.notes = body.notes;
   if (body.tags !== undefined) leadSet.tags = body.tags;
   if (Object.keys(leadSet).length) await Lead.updateOne({ _id: lead._id }, { $set: leadSet });
+
+  if (body.whatsappConsent) {
+    const optIn = body.whatsappConsent.status === "OPTED_IN";
+    const now = new Date();
+    await Contact.updateOne(
+      { lead: lead._id, isPrimary: true },
+      optIn
+        ? { $set: { whatsappOptOut: false, whatsappOptInAt: now, whatsappOptInSource: body.whatsappConsent.source }, $unset: { optOutAt: 1 } }
+        : { $set: { whatsappOptOut: true, optOutAt: now } },
+    );
+    await logActivity({
+      lead: lead._id,
+      type: optIn ? "LEAD_UPDATED" : "OPTED_OUT",
+      title: optIn ? "WhatsApp opt-in recorded" : "Opted out of WhatsApp",
+      description: optIn ? `Source: ${body.whatsappConsent.source.replace("_", " ").toLowerCase()}` : `Recorded by ${user.name}`,
+      channel: "WHATSAPP",
+      user: user.id,
+    });
+    await audit(req, user.id, "lead.whatsapp_consent", "lead", params.id, body.whatsappConsent);
+  }
 
   // Contact details live on the business (the de-dup record) and flow back to the lead.
   const bizSet: Record<string, unknown> = {};

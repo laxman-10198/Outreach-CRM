@@ -5,8 +5,10 @@ export const LEAD_STATUSES = [
   "CONTACTED",
   "INTERESTED",
   "FOLLOW_UP",
+  "MEETING_SCHEDULED",
   "CONVERTED",
   "NOT_INTERESTED",
+  "INVALID",
   "DO_NOT_CONTACT",
 ] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
@@ -16,8 +18,10 @@ export const LEAD_STATUS_META: Record<LeadStatus, { label: string; className: st
   CONTACTED: { label: "Contacted", className: "bg-indigo-50 text-indigo-700 ring-indigo-200" },
   INTERESTED: { label: "Interested", className: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   FOLLOW_UP: { label: "Follow-up", className: "bg-amber-50 text-amber-700 ring-amber-200" },
+  MEETING_SCHEDULED: { label: "Meeting scheduled", className: "bg-violet-50 text-violet-700 ring-violet-200" },
   CONVERTED: { label: "Converted", className: "bg-teal-50 text-teal-700 ring-teal-200" },
   NOT_INTERESTED: { label: "Not interested", className: "bg-slate-100 text-slate-600 ring-slate-200" },
+  INVALID: { label: "Invalid", className: "bg-zinc-100 text-zinc-500 ring-zinc-200" },
   DO_NOT_CONTACT: { label: "Do not contact", className: "bg-rose-50 text-rose-700 ring-rose-200" },
 };
 
@@ -95,6 +99,7 @@ export const ACTIVITY_TYPES = [
   "LEAD_CREATED",
   "LEAD_MERGED",
   "LEAD_UPDATED",
+  "LEAD_ASSIGNED",
   "STATUS_CHANGED",
   "NOTE_ADDED",
   "EMAIL_SCHEDULED",
@@ -120,6 +125,7 @@ export const ACTIVITY_LABEL: Record<ActivityType, string> = {
   LEAD_CREATED: "Lead created",
   LEAD_MERGED: "Lead merged",
   LEAD_UPDATED: "Lead updated",
+  LEAD_ASSIGNED: "Lead assigned",
   STATUS_CHANGED: "Status changed",
   NOTE_ADDED: "Note added",
   EMAIL_SCHEDULED: "Email scheduled",
@@ -171,6 +177,9 @@ export const PLACE_CATEGORIES: { label: string; type: string }[] = [
 export const RADIUS_OPTIONS_KM = [1, 2, 5, 10, 15, 25, 50] as const;
 
 export const TEMPLATE_VARIABLES = [
+  { key: "name", label: "Name (contact, else business)" },
+  { key: "company", label: "Company (business name)" },
+  { key: "employee_name", label: "Employee name (lead owner)" },
   { key: "business_name", label: "Business name" },
   { key: "category", label: "Category" },
   { key: "city", label: "City" },
@@ -451,3 +460,54 @@ export const BILLABLE_META: Record<BillableKind, { label: string; unit: string; 
 };
 export const INVOICE_STATUSES = ["UNPAID", "PAID", "VOID"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+// ─── WhatsApp inbox ────────────────────────────────────────────────────────
+
+/** Inbox folders. "mine" = assigned to me; "unassigned" = nobody owns the chat yet. */
+export const WA_INBOX_VIEWS = ["all", "unread", "mine", "unassigned", "archived"] as const;
+export type WaInboxView = (typeof WA_INBOX_VIEWS)[number];
+
+export const WA_MESSAGE_TYPES = [
+  "text",
+  "template",
+  "image",
+  "document",
+  "audio",
+  "video",
+  "sticker",
+  "location",
+  "contacts",
+  "interactive",
+  "button",
+  "reaction",
+  "note",
+  "unsupported",
+] as const;
+export type WaMessageType = (typeof WA_MESSAGE_TYPES)[number];
+
+/** Outbound delivery states (inbound messages are always RECEIVED). */
+export const WA_MESSAGE_STATUSES = ["PENDING", "SENT", "DELIVERED", "READ", "FAILED", "RECEIVED"] as const;
+export type WaMessageStatus = (typeof WA_MESSAGE_STATUSES)[number];
+
+/** Attachments sent from the inbox: Cloud API media limits (https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media). */
+export const WA_MEDIA_RULES: Record<"image" | "document" | "audio" | "video", { mimes: string[]; maxBytes: number }> = {
+  image: { mimes: ["image/jpeg", "image/png"], maxBytes: 5 * 1024 * 1024 },
+  video: { mimes: ["video/mp4", "video/3gpp"], maxBytes: 16 * 1024 * 1024 },
+  audio: { mimes: ["audio/aac", "audio/mp4", "audio/mpeg", "audio/amr", "audio/ogg"], maxBytes: 16 * 1024 * 1024 },
+  document: {
+    mimes: [
+      "application/pdf",
+      "text/plain",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+    maxBytes: 16 * 1024 * 1024,
+  },
+};
+
+export const NOTIFICATION_TYPES = ["LEAD_ASSIGNED", "CONVERSATION_ASSIGNED", "WHATSAPP_MESSAGE", "NUMBER_ASSIGNED"] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

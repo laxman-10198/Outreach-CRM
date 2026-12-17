@@ -1,4 +1,4 @@
-import { Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, WhatsappAccount } from "../models";
+import { Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, User, WhatsappAccount } from "../models";
 import { signToken } from "../lib/crypto";
 import { env } from "../lib/env";
 import { ProviderError } from "../lib/errors";
@@ -7,7 +7,8 @@ import { logActivity } from "./activity.service";
 import { changeLeadStatus } from "./lead.service";
 import { sendEmail } from "./email.service";
 import { htmlToText, leadVars, render } from "./template.service";
-import { sendWhatsappTemplate, sendWhatsappText } from "./whatsapp.service";
+import { renderTemplateBody, sendWhatsappTemplate, sendWhatsappText } from "./whatsapp.service";
+import { mirrorSentCampaignMessage } from "./conversation.service";
 
 export const MAX_ATTEMPTS = 3;
 const WA_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +52,7 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
     ? await Contact.findById(msg.contact).lean()
     : await Contact.findOne({ lead: lead._id, isPrimary: true }).lean();
   const template = msg.template ? await Template.findById(msg.template).lean() : null;
+  const employeeName = lead.owner ? ((await User.findById(lead.owner).select("name").lean())?.name ?? null) : null;
 
   try {
     if (msg.channel === "EMAIL") {
@@ -71,6 +73,7 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
         lead,
         contactName: contact?.name,
         sender: { name: account.displayName, email: account.email },
+        employeeName,
         unsubscribeUrl: unsub,
       });
       const subject = render(msg.subject ?? template?.subject, vars);
@@ -114,15 +117,17 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
     }
     const account = await WhatsappAccount.findById(msg.whatsappAccount).lean();
     if (!account) throw new ProviderError("WhatsApp account was removed", false);
-    const vars = leadVars({ lead, contactName: contact?.name, sender: { name: account.name } });
+    const vars = leadVars({ lead, contactName: contact?.name, sender: { name: account.name }, employeeName });
 
     let result: { providerMessageId: string };
     let preview: string;
+    let chatText: string | undefined;
     if (template) {
       if (template.waStatus !== "APPROVED") throw new ProviderError(`Template "${template.name}" is not approved by Meta`, false);
       const params = (template.bodyParams ?? []).map((p) => render(p, vars));
       result = await sendWhatsappTemplate(String(account._id), to, { name: template.waName!, language: template.waLanguage!, bodyParams: params });
       preview = `Template: ${template.name}`;
+      chatText = renderTemplateBody(template.waComponents, params) ?? preview;
     } else {
       // Business-initiated free text is only allowed within 24h of the customer's last message.
       const last = contact?.lastInboundWhatsAppAt?.getTime() ?? 0;
@@ -131,12 +136,26 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
       }
       result = await sendWhatsappText(String(account._id), to, msg.text ?? "");
       preview = (msg.text ?? "").slice(0, 140);
+      chatText = msg.text ?? "";
     }
     await CampaignMessage.updateOne(
       { _id: id },
       { $set: { status: "SENT", sentAt: new Date(), to, providerMessageId: result.providerMessageId }, $unset: { error: 1, processingAt: 1 } },
     );
     await afterSent(lead._id, msg, "WHATSAPP_SENT", `${preview} → ${to}`);
+    // Show it in the WhatsApp inbox, so the customer's reply lands in the same chat.
+    await mirrorSentCampaignMessage({
+      accountId: account._id,
+      to,
+      leadId: lead._id,
+      contactId: contact?._id,
+      providerMessageId: result.providerMessageId,
+      campaignMessageId: msg._id,
+      sentBy: msg.createdBy,
+      type: template ? "template" : "text",
+      text: chatText,
+      template: template ? { name: template.waName!, language: template.waLanguage! } : undefined,
+    });
     return "sent";
   } catch (e) {
     const err = e instanceof ProviderError ? e : new ProviderError((e as Error).message, true);

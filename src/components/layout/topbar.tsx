@@ -22,6 +22,7 @@ import { formatDistanceToNow } from "date-fns";
 import { LogoMark } from "./logo";
 
 type DueFollowUp = { _id: string; title: string; dueAt: string; lead?: { _id: string; name: string } };
+type Notice = { id: string; type: string; title: string; body: string | null; link: string | null; read: boolean; at: string };
 
 export function Topbar({ onMenu }: { onMenu: () => void }) {
   const { me, has } = useMe();
@@ -33,6 +34,17 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
     enabled: has("follow_ups"),
     refetchInterval: 60_000,
   });
+  const notices = useQuery({
+    queryKey: ["notifications"],
+    queryFn: () => api.get<{ items: Notice[]; unread: number }>("/api/notifications"),
+    enabled: !!me,
+    refetchInterval: 120_000,
+  });
+  const markRead = async (ids?: string[]) => {
+    await api.post("/api/notifications", { ids }).catch(() => undefined);
+    qc.invalidateQueries({ queryKey: ["notifications"] });
+  };
+  const unread = notices.data?.unread ?? 0;
   const initials = me?.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase() ?? "··";
 
   async function logout() {
@@ -64,31 +76,69 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
 
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
         <Popover>
-          <PopoverTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Notifications" />}>
+          <PopoverTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label={unread ? `Notifications (${unread} unread)` : "Notifications"} />}>
             <Bell />
-            {!!due?.total && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-rose-500 ring-2 ring-white" />}
+            {unread > 0 ? (
+              <span className="absolute -top-0.5 -right-0.5 min-w-5 rounded-full bg-rose-500 px-1 text-[11px] leading-5 font-semibold text-white ring-2 ring-white">{unread > 99 ? "99+" : unread}</span>
+            ) : (
+              !!due?.total && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber-500 ring-2 ring-white" />
+            )}
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 p-0">
-            <div className="border-b px-3 py-2 text-sm font-semibold">Follow-ups due today</div>
-            {due?.items.length ? (
-              <ul className="max-h-80 divide-y overflow-y-auto">
-                {due.items.map((f) => (
-                  <li key={f._id}>
-                    <Link href={f.lead ? `/leads/${f.lead._id}` : "/follow-ups"} className="block px-3 py-2 text-sm hover:bg-muted">
-                      <div className="font-medium text-slate-800">{f.title}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {f.lead?.name} · {formatDistanceToNow(new Date(f.dueAt), { addSuffix: true })}
-                      </div>
+          <PopoverContent align="end" className="w-96 p-0">
+            <div className="flex items-center justify-between border-b px-3 py-2">
+              <span className="text-sm font-semibold">Notifications</span>
+              {unread > 0 && (
+                <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => markRead()}>
+                  Mark all read
+                </button>
+              )}
+            </div>
+            {notices.data?.items.length ? (
+              <ul className="max-h-72 divide-y overflow-y-auto">
+                {notices.data.items.map((n) => (
+                  <li key={n.id}>
+                    <Link
+                      href={n.link ?? "#"}
+                      onClick={() => !n.read && markRead([n.id])}
+                      className={`flex gap-2 px-3 py-2 text-sm hover:bg-muted ${n.read ? "" : "bg-sky-50/60"}`}
+                    >
+                      <span className={`mt-1.5 size-2 shrink-0 rounded-full ${n.read ? "bg-transparent" : "bg-sky-500"}`} />
+                      <span className="min-w-0">
+                        <span className="block font-medium text-slate-800">{n.title}</span>
+                        {n.body && <span className="block truncate text-xs text-muted-foreground">{n.body}</span>}
+                        <span className="block text-[11px] text-muted-foreground">{formatDistanceToNow(new Date(n.at), { addSuffix: true })}</span>
+                      </span>
                     </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">You&apos;re all caught up.</p>
+              <p className="px-3 py-4 text-center text-sm text-muted-foreground">No notifications yet.</p>
             )}
-            <Link href="/follow-ups" className="block border-t px-3 py-2 text-center text-sm font-medium text-primary hover:bg-muted">
-              View all follow-ups
-            </Link>
+            {has("follow_ups") && (
+              <>
+                <div className="border-y bg-muted/40 px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Follow-ups due today</div>
+                {due?.items.length ? (
+                  <ul className="max-h-48 divide-y overflow-y-auto">
+                    {due.items.map((f) => (
+                      <li key={f._id}>
+                        <Link href={f.lead ? `/leads/${f.lead._id}` : "/follow-ups"} className="block px-3 py-2 text-sm hover:bg-muted">
+                          <div className="font-medium text-slate-800">{f.title}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {f.lead?.name} · {formatDistanceToNow(new Date(f.dueAt), { addSuffix: true })}
+                          </div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="px-3 py-3 text-center text-sm text-muted-foreground">You&apos;re all caught up.</p>
+                )}
+                <Link href="/follow-ups" className="block border-t px-3 py-2 text-center text-sm font-medium text-primary hover:bg-muted">
+                  View all follow-ups
+                </Link>
+              </>
+            )}
           </PopoverContent>
         </Popover>
         <Popover>

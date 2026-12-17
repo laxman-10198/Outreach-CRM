@@ -3,7 +3,7 @@ import { assertCanUseAccount } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { badRequest, notFound } from "@/server/lib/errors";
 import { canSee, templateFilter } from "@/server/lib/scope";
-import { CampaignMessage, Contact, Lead, Template, WhatsappAccount } from "@/server/models";
+import { CampaignMessage, Contact, Lead, Template, WaConversation, WhatsappAccount } from "@/server/models";
 import { enqueueMessage } from "@/server/queue/queues";
 import { logActivity } from "@/server/services/activity.service";
 
@@ -18,6 +18,12 @@ export const POST = authed({ feature: "whatsapp", rateLimit: { limit: 30, window
   await assertCanUseAccount(user, WhatsappAccount, b.accountId);
   const account = await WhatsappAccount.findById(b.accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active WhatsApp number");
+  // A lead's chat lives on one number: keep sending from it, so replies never split across numbers.
+  const chat = await WaConversation.findOne({ lead: lead._id, status: "OPEN" }).sort({ lastMessageAt: -1 }).populate("whatsappAccount", "name displayPhone active").lean();
+  const chatAccount = chat?.whatsappAccount as unknown as { _id: unknown; name: string; displayPhone?: string; active?: boolean } | null;
+  if (chatAccount?.active && String(chatAccount._id) !== String(account._id)) {
+    throw badRequest(`This lead already has a WhatsApp chat on ${chatAccount.displayPhone ?? chatAccount.name}. Send from that number (or reply in the WhatsApp Inbox).`);
+  }
   if (b.templateId) {
     const t = await Template.findOne({ _id: b.templateId, ...templateFilter(user) }).select("channel waStatus").lean();
     if (t?.channel !== "WHATSAPP" || t.waStatus !== "APPROVED") throw badRequest("Pick an approved WhatsApp template");

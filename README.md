@@ -54,6 +54,72 @@ The keys above (Places API key, Google OAuth client, WhatsApp webhook secrets, e
 
 **Tracking honesty.** WhatsApp sent/delivered/read/failed and replies come from webhooks. Email "sent" means the provider accepted the message. "Delivered" needs the email webhook. Opens use a pixel and are approximate.
 
+## WhatsApp Inbox and employee numbers
+
+One Meta app and WhatsApp Business Account per company, with many phone numbers. No Meta app per employee.
+
+- **Numbers → employees.** WhatsApp Settings → each company number has an *Assigned* picker (admins). The employee
+  gets access to it, it's their default sender, and new chats from unknown customers on that number go to them.
+- **Chats.** Every inbound message (text, image, video, audio, document, sticker, location, contacts, buttons,
+  reactions) is stored in a chat for that customer on that number (`conversations` + `messages` collections).
+  Campaign and direct sends are mirrored in, so replies thread with them. Media stays at Meta and is streamed
+  through `/api/whatsapp/media/:id` after a permission check. The token never reaches the browser.
+- **Who owns a chat.** It belongs to the lead's owner, or the number's employee, or nobody ("Unassigned").
+  Employees see their own chats and unassigned chats on numbers they can use. Replying claims an unassigned chat.
+  Company Admins see and reassign all of their company's chats.
+- **No wrong-number replies.** A chat stays on the number it started on, and every reply goes out from that number.
+  Direct sends to a lead that already has a chat are refused from any other number.
+- **Rules.** Free text and attachments only inside the 24-hour window, approved templates outside it (counted
+  against the number's daily cap). STOP opts out company-wide, START opts back in. Customer-initiated messages
+  are recorded as consent. Consent can also be recorded on the lead (source: form, verbal, import, other).
+- **Inbox UI.** Folders (All, Unread, Mine, Unassigned, Archived), search by name/number (optionally message text),
+  filters (employee, number, lead status, date), delivery ticks, quoted replies, emoji, attachments, templates,
+  internal notes (staff only), archive and assign.
+- **Real time.** The webhook, web app and worker publish small events on Redis. `/api/events` streams them to
+  the browser as Server-Sent Events, which then re-fetch through the normal, permission-checked APIs. Behind nginx,
+  the response sets `X-Accel-Buffering: no`. Lists also poll slowly as a fallback.
+
+## Lead assignment
+
+Admins assign leads from the Leads list (bulk *Assign*) or a lead's page (*Reassign*): to one employee, or
+**round-robin** across several (the rotation continues from the last batch, per company). The lead's timeline,
+follow-ups (open ones move to the new owner), messages, email replies and WhatsApp chats move with it. The
+employee gets a notification. A lead is skipped if the employee already has a lead for the same business.
+
+Statuses: New, Contacted, Interested, Follow-up, Meeting scheduled, Converted, Not interested, Invalid, Do not contact.
+Template variables include `{{name}}`, `{{company}}`, `{{city}}` and `{{employee_name}}` (the lead owner).
+
+## API (additions)
+
+All under the session cookie; responses are JSON; errors are `{ error }` with a 4xx/5xx status.
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /api/whatsapp/conversations?view=all\|unread\|mine\|unassigned\|archived&q=&inMessages=&employee=&account=&leadStatus=&from=&to=&page=` | `whatsapp` feature | Chat list (scoped) + `unread` count |
+| `GET /api/whatsapp/conversations/:id?before=<messageId>` | can see chat | Chat, lead, consent, 60 messages per page |
+| `PATCH /api/whatsapp/conversations/:id` `{ read?, archived?, assignedUser? }` | assignee / admin | Mark read (sends blue ticks), archive, assign (employees can only claim unassigned) |
+| `POST /api/whatsapp/conversations/:id/messages` JSON `{ type: "text", text, replyTo? }` \| `{ type: "template", templateId }` \| `{ type: "note", text }`, or multipart `file`, `caption`, `replyTo` | assignee / admin | Send from the chat's number |
+| `GET /api/whatsapp/media/:messageId[?download=1]` | can see chat | Stream an attachment from Meta |
+| `PUT /api/whatsapp-accounts/:id/assign` `{ userId \| null }` | Company Admin | Assign a number to an employee |
+| `POST /api/leads/assign` `{ ids, userIds, mode: "single" \| "round_robin" }` | Company Admin | Assign / reassign leads |
+| `POST /api/leads/bulk` `{ ids, action: "tag", tags }` | `leads` feature | Bulk tagging |
+| `PATCH /api/leads/:id` `{ whatsappConsent: { status, source } }` | `leads` feature | Record opt-in / opt-out |
+| `GET /api/notifications`, `POST /api/notifications { ids? }` | any user | Bell list; mark read |
+| `GET /api/events` | any user | Server-Sent Events stream |
+| `GET\|POST /api/webhooks/whatsapp` | Meta (signed) | Verification and events (messages, statuses) |
+
+## Tests
+
+```bash
+npm test                  # unit tests (24h window, webhook parsing, media rules, status order, round-robin, realtime scope)
+npm run test:integration  # end-to-end WhatsApp flow on MongoDB + Redis, in a throwaway <db>_test database
+```
+
+The integration test only stubs the HTTP calls to Meta. For a real check, use Meta's test number: add it under
+WhatsApp Settings, point the webhook at `${APP_URL}/api/webhooks/whatsapp`, and message it from your phone.
+
+After upgrading, run `npm run seed` once: it links existing numbers to their company and creates the new indexes.
+
 ## Security
 
 - JWT (HS256) in an httpOnly, SameSite=Lax, Secure cookie. Every API handler re-checks the user in the DB, so disabled users and revoked sessions (`tokenVersion`) are rejected.
@@ -92,4 +158,4 @@ scripts/seed.ts
 
 ## Scripts
 
-`dev` · `build` · `start` · `worker` · `worker:dev` · `seed` · `lint` · `typecheck`
+`dev` · `build` · `start` · `worker` · `worker:dev` · `seed` · `lint` · `typecheck` · `test` · `test:integration`

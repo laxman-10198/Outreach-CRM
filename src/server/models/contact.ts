@@ -14,6 +14,9 @@ const contactSchema = new Schema(
     emailOptOut: { type: Boolean, default: false },
     whatsappOptOut: { type: Boolean, default: false },
     optOutAt: Date,
+    /** WhatsApp consent record: when and how the contact agreed to be messaged. */
+    whatsappOptInAt: Date,
+    whatsappOptInSource: { type: String, enum: ["CUSTOMER_MESSAGE", "WEBSITE_FORM", "IMPORT", "VERBAL", "KEYWORD", "OTHER"] },
     /** Last inbound WhatsApp message — opens the 24h customer-service window. */
     lastInboundWhatsAppAt: Date,
   },

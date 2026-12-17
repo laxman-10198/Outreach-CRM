@@ -29,7 +29,7 @@ export const POST = authed({ feature: "whatsapp", notForSuperAdmin: "Each compan
         status: "CONNECTED",
         active: true,
       },
-      $setOnInsert: { createdBy: user.id },
+      $setOnInsert: { createdBy: user.id, company: user.company, assignedUser: user.role === "USER" ? user.id : null },
       $unset: { lastError: 1 },
     },
     { upsert: true, new: true },

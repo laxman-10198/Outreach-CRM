@@ -9,16 +9,24 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IdleLogout } from "@/components/session/idle-logout";
 import { useMe } from "@/hooks/use-me";
+import { useRealtime } from "@/hooks/use-realtime";
 import { BillAlert } from "./bill-alert";
 import { canOpenPath } from "./nav";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
+
+function Realtime() {
+  const { me } = useMe();
+  useRealtime(!!me);
+  return null;
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex min-h-screen flex-col">
       <IdleLogout />
+      <Realtime />
       <Topbar onMenu={() => setOpen(true)} />
       <div className="flex flex-1">
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-60 shrink-0 lg:block">

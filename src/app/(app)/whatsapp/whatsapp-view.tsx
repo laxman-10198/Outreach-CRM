@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { SimpleSelect } from "@/components/common/simple-select";
 import { useMe } from "@/hooks/use-me";
 import { OwnerTag } from "@/components/common/owner-tag";
 import { AccountAccessButton } from "@/components/common/account-access";
@@ -24,10 +25,21 @@ import { api } from "@/lib/api-client";
 import { whatsappAccountSchema } from "@/lib/schemas";
 
 export function WhatsappView() {
-  const { has, isAdmin, isSuperAdmin } = useMe();
+  const { me, has, isAdmin, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
   const [open, setOpen] = useState(false);
+  const employees = useQuery({
+    queryKey: ["users-min"],
+    queryFn: () => api.get<{ items: { _id: string; name: string; role: string; active: boolean; company?: { _id: string } | null }[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role !== "SUPER_ADMIN")),
+    enabled: isAdmin,
+    staleTime: 60_000,
+  });
+  const assign = useMutation({
+    mutationFn: ({ id, userId }: { id: string; userId: string | null }) => api.put(`/api/whatsapp-accounts/${id}/assign`, { userId }),
+    onSuccess: () => (toast.success("Number assignment saved"), qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] })),
+    onError: (e) => toast.error(e.message),
+  });
 
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => api.patch(`/api/whatsapp-accounts/${id}`, body),
@@ -83,6 +95,20 @@ export function WhatsappView() {
                     {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
                   </p>
                 </div>
+                {isAdmin && a.shareable ? (
+                  <SimpleSelect
+                    className="h-8 w-48"
+                    aria-label={`Employee assigned to ${a.name}`}
+                    value={a.assignedUser ?? ""}
+                    onChange={(v) => assign.mutate({ id: a._id, userId: v || null })}
+                    options={[
+                      { value: "", label: "Not assigned" },
+                      ...(employees.data ?? []).filter((u) => !a.company || u.company?._id === a.company).map((u) => ({ value: u._id, label: `Assigned: ${u.name}` })),
+                    ]}
+                  />
+                ) : a.assignedUser && a.assignedUser === me?.id ? (
+                  <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs text-green-700">Assigned to you</span>
+                ) : null}
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {a.sentToday ?? 0} / {a.dailyLimit} today
                 </span>
@@ -106,12 +132,15 @@ export function WhatsappView() {
         )}
       </Panel>
 
-      <div className="grid gap-3 rounded-xl border border-green-100 bg-green-50/50 p-4 text-sm text-slate-700 md:grid-cols-3">
+      <div className="grid gap-3 rounded-xl border border-green-100 bg-green-50/50 p-4 text-sm text-slate-700 md:grid-cols-2 xl:grid-cols-4">
         <p>
           <span className="font-semibold">Templates.</span> Business-initiated messages must use a template approved by Meta. Create them in WhatsApp Manager, then “Sync templates”.
         </p>
         <p>
           <span className="font-semibold">24-hour window.</span> Free-text replies are only possible within 24 hours of the customer&apos;s last message.
+        </p>
+        <p>
+          <span className="font-semibold">Employees.</span> Assign each number to an employee: new chats on it go to them, and it&apos;s their default sender. Chats always reply from their own number.
         </p>
         <p>
           <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Keys &amp; Credentials.

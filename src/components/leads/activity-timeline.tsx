@@ -30,6 +30,7 @@ const ICON: Record<ActivityType, { icon: LucideIcon; tone: string }> = {
   LEAD_CREATED: { icon: UserPlus, tone: "bg-sky-100 text-sky-700" },
   LEAD_MERGED: { icon: GitMerge, tone: "bg-violet-100 text-violet-700" },
   LEAD_UPDATED: { icon: Pencil, tone: "bg-slate-100 text-slate-600" },
+  LEAD_ASSIGNED: { icon: UserPlus, tone: "bg-indigo-100 text-indigo-700" },
   STATUS_CHANGED: { icon: RefreshCw, tone: "bg-indigo-100 text-indigo-700" },
   NOTE_ADDED: { icon: StickyNote, tone: "bg-yellow-100 text-yellow-800" },
   EMAIL_SCHEDULED: { icon: Clock, tone: "bg-sky-100 text-sky-700" },

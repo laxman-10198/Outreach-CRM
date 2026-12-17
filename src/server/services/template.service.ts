@@ -31,10 +31,16 @@ export function leadVars(input: {
   lead: { name?: string; category?: string | null; city?: string | null; country?: string | null; website?: string | null; phone?: string | null };
   contactName?: string | null;
   sender?: { name?: string | null; email?: string | null };
+  /** The employee who owns the lead ({{employee_name}}). */
+  employeeName?: string | null;
   unsubscribeUrl?: string;
 }): TemplateVars {
   const { lead } = input;
   return {
+    // Short aliases: {{name}}, {{company}}, {{employee_name}}
+    name: input.contactName || lead.name || "there",
+    company: lead.name ?? "",
+    employee_name: input.employeeName ?? input.sender?.name ?? "",
     business_name: lead.name ?? "",
     category: lead.category ?? "",
     city: lead.city ?? "",

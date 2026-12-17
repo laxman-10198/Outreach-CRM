@@ -167,6 +167,8 @@ export type EmailAccountRow = {
 
 export type WhatsappAccountRow = {
   _id: string;
+  /** The employee this number is assigned to (their default sender; new chats on it go to them). */
+  assignedUser?: string | null;
   name: string;
   phoneNumberId: string;
   wabaId: string;

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper, rowSelectionFeature, tableFeatures, useTable, type RowSelectionState } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronDown, Download, FileUp, Loader2, Megaphone, Plus, Search, Trash2, Users } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Download, FileUp, Loader2, Megaphone, Plus, Search, Trash2, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { LeadStatusBadge } from "@/components/common/badges";
 import { EmptyState } from "@/components/common/empty-state";
@@ -14,6 +14,7 @@ import { Pagination } from "@/components/common/pagination";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Stars } from "@/components/common/stars";
 import { AddLeadDialog, ImportLeadsDialog, LeadThumb } from "@/components/leads/lead-dialogs";
+import { AssignLeadsDialog, BulkTagButton, useEmployees } from "@/components/leads/assign-leads-dialog";
 import { useCompanies } from "@/components/users/user-admin";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,6 +42,10 @@ export function LeadsView() {
   const canAdd = has("leads") && !isSuperAdmin;
   const companies = useCompanies(isSuperAdmin);
   const [company, setCompany] = useState("");
+  /** Admins: only leads assigned to this employee. */
+  const [employee, setEmployee] = useState("");
+  const [assignOpen, setAssignOpen] = useState(false);
+  const employees = useEmployees(isAdmin);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -67,15 +72,15 @@ export function LeadsView() {
   );
 
   /** Scope params (Super Admin's company filter) sent alongside the filter to list, facets and export. */
-  const scope = useMemo(() => qs({ company: company || undefined }), [company]);
+  const scope = useMemo(() => qs({ company: company || undefined, user: employee || undefined }), [company, employee]);
 
   const leads = useQuery({
-    queryKey: ["leads", filter, company, page, pageSize, sort],
-    queryFn: () => api.get<Paginated<LeadRow>>(`/api/leads${qs({ ...filter, company: company || undefined, page, pageSize, sort: sort.key, dir: sort.dir })}`),
+    queryKey: ["leads", filter, company, employee, page, pageSize, sort],
+    queryFn: () => api.get<Paginated<LeadRow>>(`/api/leads${qs({ ...filter, company: company || undefined, user: employee || undefined, page, pageSize, sort: sort.key, dir: sort.dir })}`),
     placeholderData: keepPreviousData,
   });
   const facets = useQuery({
-    queryKey: ["lead-facets", company],
+    queryKey: ["lead-facets", company, employee],
     queryFn: () => api.get<{ categories: { value: string; count: number }[]; cities: { value: string; count: number }[]; statuses: Record<string, number> }>(`/api/leads/facets${scope}`),
     staleTime: 60_000,
   });
@@ -109,7 +114,7 @@ export function LeadsView() {
               <div className="text-xs text-muted-foreground">{[row.original.category, row.original.city].filter(Boolean).join(" · ")}</div>
               {isAdmin && row.original.owner && (
                 <div className="text-xs text-violet-700">
-                  Added by {row.original.owner.name}
+                  Assigned to {row.original.owner.name}
                   {isSuperAdmin && row.original.owner.company && <span className="text-muted-foreground"> · {row.original.owner.company.name}</span>}
                 </div>
               )}
@@ -169,7 +174,7 @@ export function LeadsView() {
   }
 
   const sortable: Partial<Record<string, SortKey>> = { name: "name", rating: "rating", score: "score", lastContactedAt: "lastContactedAt", createdAt: "createdAt" };
-  const filtersActive = Boolean(q || status || category || city || contact || company);
+  const filtersActive = Boolean(q || status || category || city || contact || company || employee);
 
   return (
     <div className="space-y-5">
@@ -239,6 +244,17 @@ export function LeadsView() {
               options={[{ value: "", label: "All companies" }, ...(companies.data ?? []).map((c) => ({ value: c._id, label: c.name }))]}
             />
           )}
+          {isAdmin && (
+            <SimpleSelect
+              aria-label="Assigned employee"
+              value={employee}
+              onChange={(v) => (setEmployee(v), setRowSelection({}), setPage(1))}
+              options={[
+                { value: "", label: "All employees" },
+                ...(employees.data ?? []).filter((u) => !company || u.company?._id === company).map((u) => ({ value: u._id, label: u.name })),
+              ]}
+            />
+          )}
           <SimpleSelect aria-label="Category" value={category} onChange={(v) => (setCategory(v), setPage(1))} options={[{ value: "", label: "All categories" }, ...(facets.data?.categories ?? []).map((c) => ({ value: c.value, label: `${c.value} (${c.count})` }))]} />
           <SimpleSelect aria-label="City" value={city} onChange={(v) => (setCity(v), setPage(1))} options={[{ value: "", label: "All cities" }, ...(facets.data?.cities ?? []).map((c) => ({ value: c.value, label: `${c.value} (${c.count})` }))]} />
           <SimpleSelect
@@ -269,6 +285,12 @@ export function LeadsView() {
                   options={LEAD_STATUSES.map((s) => ({ value: s, label: LEAD_STATUS_META[s].label }))}
                 />
               )}
+              {isAdmin && (
+                <Button size="sm" variant="outline" onClick={() => setAssignOpen(true)}>
+                  <UserPlus /> Assign
+                </Button>
+              )}
+              {has("leads") && <BulkTagButton leadIds={selectedIds} onDone={() => setRowSelection({})} />}
               {has("campaigns") && (
                 <Button size="sm" onClick={startCampaign}>
                   <Megaphone /> Start campaign
@@ -355,6 +377,7 @@ export function LeadsView() {
         </div>
       </div>
 
+      {isAdmin && <AssignLeadsDialog open={assignOpen} onOpenChange={setAssignOpen} leadIds={selectedIds} onDone={() => setRowSelection({})} />}
       {canAdd && (
         <>
           <AddLeadDialog open={addOpen} onOpenChange={setAddOpen} />

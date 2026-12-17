@@ -45,6 +45,8 @@ export async function handleWhatsappStatus(s: {
 }
 
 const STOP_WORDS = /^\s*(stop|unsubscribe|opt[\s-]?out|cancel|no more)\s*$/i;
+/** Re-subscribing after an opt-out (the customer asks to hear from you again). */
+const START_WORDS = /^\s*(start|subscribe|opt[\s-]?in|unstop)\s*$/i;
 
 /** `owners`: only leads owned by these users (the company whose number received the reply). */
 export async function handleWhatsappInbound(
@@ -78,6 +80,9 @@ export async function handleWhatsappInbound(
     const last = lastByContact[i];
     if (STOP_WORDS.test(body)) {
       await Contact.updateOne({ _id: c._id }, { $set: { whatsappOptOut: true, optOutAt: at } });
+    } else if (START_WORDS.test(body) && c.whatsappOptOut) {
+      await Contact.updateOne({ _id: c._id }, { $set: { whatsappOptOut: false, whatsappOptInAt: at, whatsappOptInSource: "KEYWORD" }, $unset: { optOutAt: 1 } });
+      await logActivity({ lead: c.lead, type: "LEAD_UPDATED", title: "Opted back in to WhatsApp", description: `Replied "${body.trim()}"`, channel: "WHATSAPP" });
     }
     if (anyMessaged && !last) continue;
     if (last && !last.repliedAt) await CampaignMessage.updateOne({ _id: last._id }, { $set: { repliedAt: at } });

@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Building2, CalendarClock, Inbox, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, Receipt, Search, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, BarChart3, Building2, CalendarClock, Inbox, KeyRound, LayoutDashboard, Layers, Mail, Megaphone, MessageCircle, MessagesSquare, Receipt, Search, Settings, ShieldCheck, Users } from "lucide-react";
 import type { Feature } from "@/lib/constants";
 import type { Me } from "@/lib/types";
 
@@ -6,7 +6,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: typeof Users;
-  badge?: "leads" | "followups" | "inbox";
+  badge?: "leads" | "followups" | "inbox" | "whatsapp";
   /** Hidden unless the Company Admin enabled this feature for the user. */
   feature?: Feature;
   superAdminOnly?: boolean;
@@ -20,10 +20,11 @@ export const NAV: NavItem[] = [
   { href: "/users", label: "Users", icon: ShieldCheck, adminOnly: true },
   { href: "/lead-search", label: "Lead Search", icon: Search, feature: "lead_search" },
   { href: "/leads", label: "Leads", icon: Users, badge: "leads", feature: "leads" },
+  { href: "/whatsapp-inbox", label: "WhatsApp Inbox", icon: MessagesSquare, badge: "whatsapp", feature: "whatsapp" },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone, feature: "campaigns" },
-  { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox", feature: "email" },
+  { href: "/inbox", label: "Email Inbox", icon: Inbox, badge: "inbox", feature: "email" },
   { href: "/email", label: "Email", icon: Mail, feature: "email" },
-  { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle, feature: "whatsapp" },
+  { href: "/whatsapp", label: "WhatsApp Settings", icon: MessageCircle, feature: "whatsapp" },
   { href: "/templates", label: "Templates", icon: Layers, feature: "templates" },
   { href: "/follow-ups", label: "Follow-ups", icon: CalendarClock, badge: "followups", feature: "follow_ups" },
   { href: "/activity", label: "Activity", icon: Activity, feature: "activity" },

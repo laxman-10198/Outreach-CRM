@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    // Bundled worker output (scripts/deploy builds it); far too large to lint.
+    "dist/**",
     "next-env.d.ts",
   ]),
 ]);

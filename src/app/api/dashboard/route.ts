@@ -1,6 +1,9 @@
 import { authed } from "@/server/lib/api";
 import { ownerFilter, userParam } from "@/server/lib/scope";
-import { Activity, Campaign, CampaignMessage, FollowUp, Lead } from "@/server/models";
+import { Types } from "mongoose";
+import { Activity, Campaign, CampaignMessage, FollowUp, Lead, WaConversation, WaMessage } from "@/server/models";
+import { hasFeature } from "@/server/lib/auth";
+import { conversationScope } from "@/server/services/conversation.service";
 import { campaignStats } from "@/server/services/campaign.service";
 
 /** Personal dashboard: the user's own numbers. An admin gets everyone's they can see, or one user's with ?user=<id>. */
@@ -25,6 +28,22 @@ export const GET = authed({}, async ({ req, user }) => {
     Lead.aggregate([{ $match: own }, { $group: { _id: "$status", n: { $sum: 1 } } }]),
   ]);
   const stats = await campaignStats(recentCampaigns.map((c) => c._id));
+
+  // WhatsApp: chats this user handles (or one employee's, for an admin with ?user=).
+  let whatsapp: { conversations: number; unreadChats: number; receivedToday: number; sentToday: number } | null = null;
+  if (hasFeature(user, "whatsapp")) {
+    const scope = await conversationScope(user);
+    const chats: Record<string, unknown> = { ...scope, status: "OPEN", ...(forUser && Types.ObjectId.isValid(forUser) ? { assignedUser: new Types.ObjectId(forUser) } : user.role === "USER" ? { assignedUser: new Types.ObjectId(user.id) } : {}) };
+    const ids = await WaConversation.find(chats).select("_id").limit(50_000).distinct("_id");
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const [unreadChats, receivedToday, sentToday] = await Promise.all([
+      WaConversation.countDocuments({ ...chats, unreadCount: { $gt: 0 } }),
+      WaMessage.countDocuments({ conversation: { $in: ids }, direction: "IN", at: { $gte: today } }),
+      WaMessage.countDocuments({ conversation: { $in: ids }, direction: "OUT", at: { $gte: today } }),
+    ]);
+    whatsapp = { conversations: ids.length, unreadChats, receivedToday, sentToday };
+  }
   return {
     kpis: {
       totalLeads,
@@ -35,6 +54,7 @@ export const GET = authed({}, async ({ req, user }) => {
       messagesSent: msgAgg[0]?.sent ?? 0,
       replies: msgAgg[0]?.replies ?? 0,
     },
+    whatsapp,
     statusBreakdown: Object.fromEntries(statusAgg.map((s) => [s._id, s.n])),
     followUpsDue,
     recentCampaigns: recentCampaigns.map((c) => ({ ...c, stats: stats.get(String(c._id)) })),

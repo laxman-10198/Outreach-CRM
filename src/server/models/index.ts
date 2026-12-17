@@ -17,3 +17,6 @@ export * from "./password-reset";
 export * from "./billing";
 export * from "./platform-settings";
 export * from "./inbox-message";
+export * from "./wa-conversation";
+export * from "./wa-message";
+export * from "./notification";
