@@ -54,18 +54,34 @@ export function canManageMember(user: SessionUser, targetId: string) {
 }
 
 /**
- * Templates belong to a company (`company` set) or to the platform (`company: null`, made by the Super Admin).
- * Everyone can use their company's and the platform's templates; the Super Admin sees all.
+ * Templates are platform (`company: null`, from the Super Admin), team (`company` set, `owner: null`) or
+ * personal (`owner` = the employee who made it).
+ * - Employees use platform + team templates and their own personal ones.
+ * - A Company Admin sees all of the company's templates, including employees' personal ones.
+ * - The Super Admin sees all.
  */
 export function templateFilter(user: SessionUser): Record<string, unknown> {
   if (isSuperAdmin(user)) return {};
-  return { company: { $in: [user.company ? new Types.ObjectId(user.company) : null, null] } };
+  const company = user.company ? new Types.ObjectId(user.company) : null;
+  if (isCompanyAdmin(user)) return { company: { $in: [company, null] } };
+  return {
+    $and: [{ company: { $in: [company, null] } }, { $or: [{ owner: null }, { owner: { $exists: false } }, { owner: new Types.ObjectId(user.id) }] }],
+  };
 }
 
 /** The `company` a template this user creates belongs to (null = platform template). */
 export const templateCompany = (user: SessionUser) => (isSuperAdmin(user) ? null : user.company);
 
-/** Editing: the Super Admin edits any template; others only their own company's. */
-export function canEditTemplate(user: SessionUser, t: { company?: unknown }) {
-  return isSuperAdmin(user) || (t.company != null && String(t.company) === user.company);
+/** Who owns a template this user creates: employees make personal templates; admins make team ones. */
+export const templateOwner = (user: SessionUser) => (user.role === "USER" ? user.id : null);
+
+/**
+ * Editing: the Super Admin edits any template; a Company Admin their company's (team and personal);
+ * an employee only their own personal templates.
+ */
+export function canEditTemplate(user: SessionUser, t: { company?: unknown; owner?: unknown }) {
+  if (isSuperAdmin(user)) return true;
+  if (t.company == null || String(t.company) !== user.company) return false;
+  if (isCompanyAdmin(user)) return true;
+  return t.owner != null && String(t.owner) === user.id;
 }

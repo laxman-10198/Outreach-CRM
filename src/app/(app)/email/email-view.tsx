@@ -12,6 +12,7 @@ import { Panel } from "@/components/common/card-section";
 import { Field } from "@/components/common/field";
 import { MessagesTable } from "@/components/common/messages-table";
 import { PageHeader } from "@/components/common/page-header";
+import { NewMessageButton } from "@/components/messages/new-message-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -64,7 +65,9 @@ export function EmailView() {
         title="Email"
         description="Send from Gmail (OAuth 2.0) or your own domain via SMTP. Credentials are encrypted at rest."
         actions={
-          canAdd && (
+          <>
+          <NewMessageButton channel="EMAIL" className="order-last" />
+          {canAdd && (
             <>
               {/* Full navigation on purpose: the API route redirects to Google's consent screen. */}
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
@@ -75,7 +78,8 @@ export function EmailView() {
                 <Plus /> Custom domain (SMTP)
               </Button>
             </>
-          )
+          )}
+          </>
         }
       />
 

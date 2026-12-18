@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
 import {
   Copy,
   Eye,
@@ -15,6 +14,9 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Share2,
+  UserRound,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -34,34 +36,20 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import { useTemplates } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { TEMPLATE_VARIABLES } from "@/lib/constants";
+import { cn } from "@/lib/utils";
 import { emailTemplateSchema } from "@/lib/schemas";
+import { EmailEditor, STARTER_LAYOUTS, fillSample } from "@/components/templates/email-editor";
 import type { TemplateRow } from "@/lib/types";
 
-const SAMPLE: Record<string, string> = {
-  business_name: "Indian Flavors",
-  category: "Restaurant",
-  city: "New York",
-  country: "United States",
-  website: "www.indianflavors.com",
-  phone: "+1 212 555 0147",
-  contact_name: "Indian Flavors",
-  sender_name: "Sales Team",
-  sender_email: "sales@yourcompany.com",
-  unsubscribe_url: "#",
-};
-const preview = (s?: string) =>
-  (s ?? "").replace(
-    /\{\{\s*([a-z_]+)\s*\}\}/gi,
-    (_, k: string) => SAMPLE[k.toLowerCase()] ?? `{{${k}}}`,
-  );
+const preview = fillSample;
 
 export function TemplatesView() {
-  const { has } = useMe();
+  const { has, isAdmin, isCompanyAdmin } = useMe();
+  const [owner, setOwner] = useState<"all" | "team" | "mine" | "employees">("all");
   const qc = useQueryClient();
   const email = useTemplates("EMAIL");
   const wa = useTemplates("WHATSAPP");
@@ -80,8 +68,22 @@ export function TemplatesView() {
     a === "Any business" ? -1 : b === "Any business" ? 1 : a.localeCompare(b),
   );
   const shown = (email.data ?? []).filter(
-    (t) => !category || t.category === category,
+    (t) =>
+      (!category || t.category === category) &&
+      (owner === "all" ||
+        (owner === "team" && !t.personal) ||
+        (owner === "mine" && t.mine) ||
+        (owner === "employees" && t.personal && !t.mine)),
   );
+  const share = useMutation({
+    mutationFn: ({ id, shared }: { id: string; shared: boolean }) =>
+      api.patch(`/api/templates/${id}`, { shared }),
+    onSuccess: (_, v) => (
+      toast.success(v.shared ? "Shared with the whole team" : "Made personal again"),
+      qc.invalidateQueries({ queryKey: ["templates"] })
+    ),
+    onError: (e) => toast.error(e.message),
+  });
   const edit = (t: TemplateRow | "new", copy = false) => {
     setCopying(copy);
     setEditing(t);
@@ -101,11 +103,17 @@ export function TemplatesView() {
     <div className="space-y-5">
       <PageHeader
         title="Templates"
-        description="Reusable messages with personalisation variables."
+        description={
+          isCompanyAdmin
+            ? "Team templates are shared with everyone in your company. Employees you allow (Templates switch on Users) can make their own; you see theirs and can share them with the team."
+            : manage
+              ? "Use your team's templates, or make your own: only you (and your Company Admin) see templates you create."
+              : "Reusable messages with personalisation variables."
+        }
         actions={
           manage && (
             <Button size="lg" onClick={() => edit("new")}>
-              <Plus /> New email template
+              <Plus /> {isAdmin ? "New team template" : "New template"}
             </Button>
           )
         }
@@ -130,6 +138,24 @@ export function TemplatesView() {
             />
           ) : (
             <div className="space-y-4">
+              <div className="inline-flex rounded-lg bg-muted p-1 text-sm">
+                {(
+                  [
+                    ["all", "All"],
+                    ["team", "Team"],
+                    ...(isAdmin ? [["employees", "Employees'"]] : manage ? [["mine", "Mine"]] : []),
+                  ] as [typeof owner, string][]
+                ).map(([k, l]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setOwner(k)}
+                    className={cn("rounded-md px-3 py-1", owner === k ? "bg-white font-medium shadow-sm" : "text-muted-foreground")}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
               {categories.length > 1 && (
                 <div className="flex flex-wrap gap-1.5">
                   {["", ...categories].map((c) => (
@@ -158,6 +184,19 @@ export function TemplatesView() {
                         </span>
                       )}
                     </div>
+                    <p className="mb-1 text-xs">
+                      {t.platform ? (
+                        <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700">Platform</span>
+                      ) : t.personal ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 font-medium text-violet-700">
+                          <UserRound className="size-3" /> {t.mine ? "My template" : `${t.owner?.name}'s template`}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
+                          <Users className="size-3" /> Team template
+                        </span>
+                      )}
+                    </p>
                     <p className="text-sm font-medium text-slate-700">
                       {preview(t.subject)}
                     </p>
@@ -186,6 +225,18 @@ export function TemplatesView() {
                       </span>
                       {manage && t.canEdit !== false ? (
                         <span className="flex gap-1">
+                          {isAdmin && !t.platform && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t.personal ? "Share with team" : "Make personal"}
+                              title={t.personal ? "Share with the whole team" : "Give back to its author as a personal template"}
+                              disabled={share.isPending}
+                              onClick={() => share.mutate({ id: t._id, shared: !!t.personal })}
+                            >
+                              <Share2 className={t.personal ? "" : "text-emerald-600"} />
+                            </Button>
+                          )}
                           <Button
                             size="icon-sm"
                             variant="ghost"
@@ -352,30 +403,41 @@ function EmailTemplateDialog({
   copy?: boolean;
   onClose: () => void;
 }) {
+  return (
+    <Dialog open={template !== null} onOpenChange={(o) => !o && onClose()}>
+      {template !== null && (
+        <EmailTemplateForm key={`${template === "new" ? "new" : template._id}-${copy ? "copy" : "edit"}`} template={template} copy={copy} onClose={onClose} />
+      )}
+    </Dialog>
+  );
+}
+
+function EmailTemplateForm({
+  template,
+  copy,
+  onClose,
+}: {
+  template: TemplateRow | "new";
+  copy?: boolean;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
-  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const { isAdmin } = useMe();
   const form = useForm<EmailForm>({
     resolver: zodResolver(emailTemplateSchema),
-    defaultValues: { name: "", subject: "", html: "" },
+    defaultValues:
+      template === "new"
+        ? { name: "", category: "", subject: "", html: STARTER_LAYOUTS[1].html }
+        : {
+            name: copy ? `${template.name} (my copy)` : template.name,
+            category: template.category ?? "",
+            subject: template.subject ?? "",
+            html: template.html ?? "",
+          },
   });
-  const [tab, setTab] = useState<"edit" | "preview">("edit");
-
-  useEffect(() => {
-    if (template === "new")
-      form.reset({
-        name: "",
-        category: "",
-        subject: "",
-        html: "<p>Hi {{contact_name}},</p>\n<p></p>\n<p>Best regards,<br/>{{sender_name}}</p>",
-      });
-    else if (template)
-      form.reset({
-        name: copy ? `${template.name} (my copy)` : template.name,
-        category: template.category ?? "",
-        subject: template.subject ?? "",
-        html: template.html ?? "",
-      });
-  }, [template, copy, form]);
+  const html = useWatch({ control: form.control, name: "html" }) ?? "";
+  // Remounts the editor when a starter layout replaces its content.
+  const [editorKey, setEditorKey] = useState(0);
 
   const save = useMutation({
     mutationFn: (v: EmailForm) =>
@@ -390,37 +452,39 @@ function EmailTemplateDialog({
     onError: (e) => toast.error(e.message),
   });
 
-  function insertVar(key: string) {
-    const el = bodyRef.current;
-    const token = `{{${key}}}`;
-    const current = form.getValues("html") ?? "";
-    if (!el) return form.setValue("html", current + token);
-    const start = el.selectionStart ?? current.length;
-    const next =
-      current.slice(0, start) + token + current.slice(el.selectionEnd ?? start);
-    form.setValue("html", next, { shouldDirty: true });
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(start + token.length, start + token.length);
-    });
-  }
+  const startFrom = (key: string) => {
+    const layout = STARTER_LAYOUTS.find((l) => l.key === key);
+    if (!layout) return;
+    if (html.replace(/<[^>]+>/g, "").trim() && !confirm("Replace the current content with this layout?")) return;
+    form.setValue("html", layout.html, { shouldDirty: true });
+    setEditorKey((k) => k + 1);
+  };
 
-  const { ref: htmlRef, ...htmlReg } = form.register("html");
   const e = form.formState.errors;
+  const isNew = template === "new" || copy;
+  const editingOthers = template !== "new" && !copy && template.personal && !template.mine;
   return (
-    <Dialog open={template !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>
             {template === "new"
-              ? "New email template"
+              ? isAdmin
+                ? "New team template"
+                : "New template"
               : copy
                 ? "Make your own copy"
                 : "Edit email template"}
           </DialogTitle>
           <DialogDescription>
-            HTML is supported. Values are escaped automatically. An unsubscribe
-            footer is added if you don&apos;t include one.
+            {isNew
+              ? isAdmin
+                ? "Shared with everyone in your company. "
+                : "Personal: only you and your Company Admin see it. "
+              : editingOthers
+                ? `${template.owner?.name}'s personal template. `
+                : ""}
+            Write it in the visual editor, or paste ready-made HTML in the HTML tab. Variables like {"{{name}}"} are
+            filled per recipient; an unsubscribe footer is added if you don&apos;t include one.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -429,86 +493,43 @@ function EmailTemplateDialog({
           onSubmit={form.handleSubmit((v) => save.mutate(v))}
           noValidate
         >
-          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
             <Field label="Name" required error={e.name?.message}>
-              <Input
-                {...form.register("name")}
-                placeholder="Restaurant Introduction"
-              />
+              <Input {...form.register("name")} placeholder="Restaurant introduction" />
             </Field>
             <Field label="Category">
-              <Input
-                {...form.register("category")}
-                placeholder="Introduction"
+              <Input {...form.register("category")} placeholder="Introduction" />
+            </Field>
+            <Field label="Start from">
+              <SimpleSelect
+                value=""
+                placeholder="Pick a layout…"
+                onChange={startFrom}
+                options={STARTER_LAYOUTS.map((l) => ({ value: l.key, label: l.label }))}
               />
             </Field>
           </div>
-          <Field label="Subject" required error={e.subject?.message}>
+          <Field label="Subject" required error={e.subject?.message} hint="Variables work here too, e.g. A quick idea for {{company}}">
             <Input {...form.register("subject")} />
           </Field>
-          <div className="flex flex-wrap gap-1.5">
-            {TEMPLATE_VARIABLES.map((v) => (
-              <button
-                key={v.key}
-                type="button"
-                onClick={() => insertVar(v.key)}
-                className="rounded-md border bg-muted/50 px-2 py-0.5 text-xs text-slate-700 hover:bg-accent"
-                title={v.label}
-              >
-                {`{{${v.key}}}`}
-              </button>
-            ))}
-          </div>
-          <div className="inline-flex w-fit rounded-lg bg-muted p-1 text-sm">
-            {(["edit", "preview"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`rounded-md px-3 py-1 capitalize ${tab === t ? "bg-white font-medium shadow-sm" : "text-muted-foreground"}`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {tab === "edit" ? (
-            <Field label="Body" required error={e.html?.message}>
-              <Textarea
-                rows={12}
-                className="font-mono text-xs"
-                {...htmlReg}
-                ref={(el) => {
-                  htmlRef(el);
-                  bodyRef.current = el;
-                }}
-              />
-            </Field>
-          ) : (
-            <div className="rounded-lg border bg-white p-4">
-              <p className="mb-3 border-b pb-2 text-sm font-semibold">
-                {preview(form.watch("subject"))}
-              </p>
-              {/* Preview of the admin's own template, rendered in a sandboxed frame. */}
-              <iframe
-                title="Preview"
-                sandbox=""
-                className="h-96 w-full"
-                srcDoc={`<div style="font-family:system-ui;font-size:14px;line-height:1.5">${preview(form.watch("html"))}</div>`}
-              />
-            </div>
-          )}
+          <Field label="Body" required error={e.html?.message}>
+            <EmailEditor
+              key={editorKey}
+              value={html}
+              onChange={(v) => form.setValue("html", v, { shouldDirty: true, shouldValidate: form.formState.isSubmitted })}
+              height={380}
+            />
+          </Field>
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="tpl" disabled={save.isPending}>
-            {save.isPending && <Loader2 className="animate-spin" />} Save
-            template
+            {save.isPending && <Loader2 className="animate-spin" />} Save template
           </Button>
         </DialogFooter>
       </DialogContent>
-    </Dialog>
   );
 }
 

@@ -21,11 +21,17 @@ const templateSchema = new Schema(
     bodyParams: [String],
     /** Owning company; null = a platform template from the Super Admin, usable by every company. */
     company: { type: Schema.Types.ObjectId, ref: "Company", default: null },
+    /**
+     * A personal template: only this employee (and their Company Admin) sees it. null = a team template shared
+     * with the whole company (Company Admin's templates, Meta-synced WhatsApp templates, ones the admin shared).
+     */
+    owner: { type: Schema.Types.ObjectId, ref: "User", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
 );
-templateSchema.index({ company: 1, channel: 1, name: 1 }, { unique: true });
+// Names are unique per owner: two employees can each have their own "Follow-up" template.
+templateSchema.index({ company: 1, owner: 1, channel: 1, name: 1 }, { unique: true });
 
 export type TemplateDoc = InferSchemaType<typeof templateSchema> & { _id: Types.ObjectId };
 const make = () => model("Template", templateSchema, "templates");

@@ -30,6 +30,7 @@ const M = await import("../models");
 const C = await import("./conversation.service");
 const { assignLeads } = await import("./assignment.service");
 const { handleWhatsappInbound } = await import("./events.service");
+const { templateFilter, canEditTemplate } = await import("../lib/scope");
 type SessionUser = import("../lib/auth").SessionUser;
 
 const ids = {} as Record<string, string>;
@@ -178,5 +179,27 @@ describe("WhatsApp inbox, end to end", () => {
     await C.recordInbound(await account(ids.n1), start);
     await handleWhatsappInbound(start, new Set([ids.admin, ids.empA, ids.empB]));
     await assert.doesNotReject(C.sendFromConversation(empB, ids.conv1, { type: "text", text: "Welcome back" }));
+  });
+});
+
+describe("team and personal templates", () => {
+  it("shows employees team templates and only their own personal ones", async () => {
+    const oid = (id: string) => new mongoose.Types.ObjectId(id);
+    const base = { channel: "EMAIL" as const, subject: "S", html: "<p>x</p>", company: oid(ids.company) };
+    const team = await M.Template.create({ ...base, name: "Team intro", owner: null, createdBy: oid(ids.admin) });
+    const mineA = await M.Template.create({ ...base, name: "Intro", owner: oid(ids.empA), createdBy: oid(ids.empA) });
+    // Same name, different owner: allowed.
+    const mineB = await M.Template.create({ ...base, name: "Intro", owner: oid(ids.empB), createdBy: oid(ids.empB) });
+    const names = async (u: SessionUser) => (await M.Template.find(templateFilter(u)).lean()).map((t) => String(t._id)).sort();
+    assert.deepEqual(await names(empA), [String(team._id), String(mineA._id)].sort());
+    assert.deepEqual(await names(empB), [String(team._id), String(mineB._id)].sort());
+    assert.equal((await names(admin)).length, 3);
+    assert.deepEqual(await names(outsider), []);
+
+    assert.equal(canEditTemplate(empA, mineA), true);
+    assert.equal(canEditTemplate(empA, mineB), false);
+    assert.equal(canEditTemplate(empA, team), false);
+    assert.equal(canEditTemplate(admin, mineB), true);
+    assert.equal(canEditTemplate(outsider, team), false);
   });
 });

@@ -20,6 +20,7 @@ import { api, qs } from "@/lib/api-client";
 import { LEAD_STATUSES, LEAD_STATUS_META, type WaInboxView } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { ChatPanel } from "./chat-panel";
+import { NewMessageButton } from "@/components/messages/new-message-dialog";
 import type { ConversationList, Employee } from "./types";
 
 const VIEWS: { key: WaInboxView; label: string; icon: typeof Inbox }[] = [
@@ -111,6 +112,7 @@ export function WhatsappInbox() {
             ? "Every WhatsApp chat in your company. Assign chats to employees; replies always go out from the chat's own number."
             : "Your WhatsApp chats, plus unassigned chats on your numbers. Replies go out from the chat's own number."
         }
+        actions={<NewMessageButton channel="WHATSAPP" className="bg-green-600 hover:bg-green-600/90" />}
       />
 
       <div className="grid h-[calc(100vh-13rem)] min-h-[520px] overflow-hidden rounded-xl border bg-card shadow-xs lg:grid-cols-[minmax(300px,380px)_1fr]">

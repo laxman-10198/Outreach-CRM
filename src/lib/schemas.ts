@@ -204,6 +204,8 @@ export const emailTemplateSchema = z.object({
   html: z.string().min(1, "Body is required").max(200_000),
 });
 
+export const templateShareSchema = z.object({ shared: z.boolean() });
+
 export const whatsappTemplateMappingSchema = z.object({
   bodyParams: z.array(z.string().max(200)).max(20),
 });
@@ -228,6 +230,27 @@ export const sendWhatsappSchema = z
     scheduledAt: z.coerce.date().optional(),
   })
   .refine((v) => v.templateId || v.text, { message: "Choose an approved template or write a message", path: ["text"] });
+
+/**
+ * A message to someone typed in by hand (phone number or email), not picked from the leads list.
+ * The recipient becomes a lead (or matches an existing one) so opt-outs and the timeline still apply.
+ */
+export const manualMessageSchema = z
+  .object({
+    channel: z.enum(["EMAIL", "WHATSAPP"]),
+    to: z.string().trim().min(3, "Enter a phone number or email address").max(200),
+    name: optionalText(120),
+    accountId: objectId,
+    templateId: objectId.optional(),
+    text: z.string().max(4096).optional(),
+    subject: z.string().max(300).optional(),
+    html: z.string().max(200_000).optional(),
+    scheduledAt: z.coerce.date().optional(),
+  })
+  .refine((v) => v.templateId || (v.channel === "WHATSAPP" ? v.text?.trim() : v.subject?.trim() && v.html?.trim()), {
+    message: "Choose a template or write your message",
+    path: ["text"],
+  });
 
 export const followUpSchema = z.object({
   leadId: objectId,

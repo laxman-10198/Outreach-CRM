@@ -14,13 +14,13 @@ export const POST = authed<{ id: string }>({ feature: ["templates", "whatsapp", 
   let upserted = 0;
   for (const t of remote) {
     const name = `${t.name} (${t.language})`;
-    const existing = await Template.findOne({ company, channel: "WHATSAPP", name }).select("bodyParams").lean();
+    const existing = await Template.findOne({ company, owner: null, channel: "WHATSAPP", name }).select("bodyParams").lean();
     const paramCount = countWhatsappParams(t.components);
     // Keep the admin's variable mapping; default new params to sensible fields.
     const defaults = ["{{business_name}}", "{{city}}", "{{category}}", "{{sender_name}}"];
     const bodyParams = existing?.bodyParams?.length === paramCount ? existing.bodyParams : Array.from({ length: paramCount }, (_, i) => defaults[i] ?? "");
     await Template.updateOne(
-      { company, channel: "WHATSAPP", name },
+      { company, owner: null, channel: "WHATSAPP", name },
       {
         $set: { waName: t.name, waLanguage: t.language, waStatus: t.status, waCategory: t.category, waComponents: t.components, waAccount: params.id, category: t.category, bodyParams },
         $setOnInsert: { createdBy: user.id },

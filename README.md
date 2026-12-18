@@ -89,6 +89,12 @@ employee gets a notification. A lead is skipped if the employee already has a le
 Statuses: New, Contacted, Interested, Follow-up, Meeting scheduled, Converted, Not interested, Invalid, Do not contact.
 Template variables include `{{name}}`, `{{company}}`, `{{city}}` and `{{employee_name}}` (the lead owner).
 
+## Templates and manual messages
+
+- **Team vs personal templates.** Templates a Company Admin creates are team templates (everyone in the company can use them). An employee with the *templates* feature creates personal templates: only they and their Company Admin see them. The admin can share a personal template with the team (share button on the card) or take it back.
+- **Email editor.** The template editor and the compose dialogs have three tabs: *Visual* (WYSIWYG: formatting, colours, links, images, buttons, variables), *HTML* (paste or upload a `.html` file, with a live preview) and *Preview* (desktop / mobile, with sample variables). Saved HTML is sanitised on the server (scripts, iframes, event handlers and `javascript:` links are removed).
+- **New message.** Company Admins and employees with the email / WhatsApp feature can send to a typed-in email address or phone number (Leads, Email and WhatsApp Inbox pages). The recipient is matched to an existing lead or added as a new one (source `MANUAL`); the send goes through the normal queue, so opt-out, do-not-contact, daily caps and the WhatsApp 24-hour rule all apply. Checks run before the lead is created, so a send that can't go out leaves nothing behind.
+
 ## API (additions)
 
 All under the session cookie; responses are JSON; errors are `{ error }` with a 4xx/5xx status.
@@ -102,6 +108,8 @@ All under the session cookie; responses are JSON; errors are `{ error }` with a 
 | `GET /api/whatsapp/media/:messageId[?download=1]` | can see chat | Stream an attachment from Meta |
 | `PUT /api/whatsapp-accounts/:id/assign` `{ userId \| null }` | Company Admin | Assign a number to an employee |
 | `POST /api/leads/assign` `{ ids, userIds, mode: "single" \| "round_robin" }` | Company Admin | Assign / reassign leads |
+| `POST /api/messages/manual` `{ channel, to, name?, accountId, templateId? , text? \| subject + html?, scheduledAt? }` | Company Admin, employees with email / whatsapp | Send to a typed-in email or number (adds or matches the lead) |
+| `PATCH /api/templates/:id` `{ shared: boolean }` | Company Admin | Share an employee's template with the team, or make it personal again |
 | `POST /api/leads/bulk` `{ ids, action: "tag", tags }` | `leads` feature | Bulk tagging |
 | `PATCH /api/leads/:id` `{ whatsappConsent: { status, source } }` | `leads` feature | Record opt-in / opt-out |
 | `GET /api/notifications`, `POST /api/notifications { ids? }` | any user | Bell list; mark read |

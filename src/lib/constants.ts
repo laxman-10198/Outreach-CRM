@@ -61,7 +61,7 @@ export const FEATURE_META: Record<Feature, { label: string; description: string 
   campaigns: { label: "Campaigns", description: "Create and run bulk email / WhatsApp campaigns" },
   email: { label: "Email", description: "Send one-to-one emails and see email history" },
   whatsapp: { label: "WhatsApp", description: "Send one-to-one WhatsApp messages and see history" },
-  templates: { label: "Templates", description: "Create and edit message templates" },
+  templates: { label: "Templates", description: "Create their own email templates (only they and you see them; you can share them with the team)" },
   follow_ups: { label: "Follow-ups", description: "Schedule and complete follow-ups" },
   activity: { label: "Activity", description: "See the activity feed" },
   analytics: { label: "Analytics", description: "See charts and conversion reports" },

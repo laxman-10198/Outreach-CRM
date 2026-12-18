@@ -10,7 +10,7 @@ import { SimpleSelect } from "@/components/common/simple-select";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { EmailEditor } from "@/components/templates/email-editor";
 import { useEmailAccounts, useTemplates } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 
@@ -24,6 +24,15 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
   const [subject, setSubject] = useState("");
   const [html, setHtml] = useState("");
   const [when, setWhen] = useState("");
+  const [editorKey, setEditorKey] = useState(0);
+  // Picking a template loads it into the editor, so it can be adjusted before sending.
+  const pickTemplate = (id: string) => {
+    setTemplateId(id);
+    const t = templates.data?.find((x) => x._id === id);
+    setSubject(t?.subject ?? "");
+    setHtml(t?.html ?? "");
+    setEditorKey((k) => k + 1);
+  };
 
   // Templates for the lead's business type first, then general ones, then the rest.
   const leadCat = (lead?.category ?? "").toLowerCase().replace(/_/g, " ");
@@ -53,7 +62,7 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
         accountId,
         templateId: templateId || undefined,
         subject: subject || undefined,
-        html: html ? (/<[a-z][\s\S]*>/i.test(html) ? html : html.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`).join("")) : undefined,
+        html: html.replace(/<[^>]+>/g, "").trim() ? html : undefined,
         scheduledAt: when ? new Date(when).toISOString() : undefined,
       }),
     onSuccess: (r) => {
@@ -69,7 +78,7 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Email {lead?.name}</DialogTitle>
           <DialogDescription>{lead?.email ?? "No email address on file"}</DialogDescription>
@@ -88,15 +97,15 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
               <Field label="Send from">
                 <SimpleSelect value={accountId} onChange={setAccountId} options={(accounts.data ?? []).filter((a) => a.active).map((a) => ({ value: a._id, label: a.email }))} />
               </Field>
-              <Field label="Template" hint="Optional — or write your own below">
-                <SimpleSelect value={templateId} onChange={setTemplateId} placeholder="No template" options={[{ value: "", label: "No template" }, ...templateOptions]} />
+              <Field label="Template" hint="Optional: loads into the editor so you can adjust it">
+                <SimpleSelect value={templateId} onChange={pickTemplate} placeholder="No template" options={[{ value: "", label: "No template" }, ...templateOptions]} />
               </Field>
             </div>
             <Field label="Subject" hint={tpl ? `Leave empty to use: “${tpl.subject}”` : undefined}>
               <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={tpl?.subject ?? "Subject"} />
             </Field>
-            <Field label="Message" hint="Plain text or HTML. Variables like {{business_name}} are filled in. An unsubscribe link is added automatically.">
-              <Textarea rows={7} value={html} onChange={(e) => setHtml(e.target.value)} placeholder={tpl ? "Leave empty to use the template body" : "Hi {{contact_name}}, …"} />
+            <Field label="Message" hint="Variables like {{name}} are filled in. An unsubscribe link is added automatically.">
+              <EmailEditor key={editorKey} value={html} onChange={setHtml} height={300} />
             </Field>
             <Field label="Schedule" hint="Leave empty to send now">
               <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
@@ -107,7 +116,7 @@ export function ComposeEmailDialog({ open, onOpenChange, lead }: { open: boolean
           <Button variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button onClick={() => send.mutate()} disabled={!lead?.email || !accountId || (!templateId && (!subject || !html)) || send.isPending}>
+          <Button onClick={() => send.mutate()} disabled={!lead?.email || !accountId || (!templateId && (!subject || !html.replace(/<[^>]+>/g, "").trim())) || send.isPending}>
             {send.isPending ? <Loader2 className="animate-spin" /> : <Send />} {when ? "Schedule" : "Send"}
           </Button>
         </DialogFooter>

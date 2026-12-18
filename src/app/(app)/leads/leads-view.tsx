@@ -15,6 +15,7 @@ import { SimpleSelect } from "@/components/common/simple-select";
 import { Stars } from "@/components/common/stars";
 import { AddLeadDialog, ImportLeadsDialog, LeadThumb } from "@/components/leads/lead-dialogs";
 import { AssignLeadsDialog, BulkTagButton, useEmployees } from "@/components/leads/assign-leads-dialog";
+import { NewMessageButton } from "@/components/messages/new-message-dialog";
 import { useCompanies } from "@/components/users/user-admin";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -183,6 +184,7 @@ export function LeadsView() {
         description="Every business in your CRM — filter, update status, export or start a campaign."
         actions={
           <>
+            <NewMessageButton />
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="lg" />}>
                 <Download /> Export <ChevronDown />

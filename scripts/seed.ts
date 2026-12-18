@@ -1,12 +1,11 @@
 /**
- * Creates the Super Admin and a starter email template, and migrates older data to the
+ * Creates the Super Admin and one platform test template, and migrates older data to the
  * Super Admin → Company Admin → User model (safe to run repeatedly).
  * Usage: npm run seed  (reads SEED_ADMIN_* and optional SEED_DEFAULT_COMPANY from .env / .env.local)
  */
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDB } from "@/server/lib/db";
-import { SALES_TEMPLATES } from "@/lib/sales-templates";
 import { FEATURES, type Feature } from "@/lib/constants";
 import { Activity, Business, Campaign, CampaignMessage, Company, Counter, FollowUp, Lead, Template, User, WhatsappAccount } from "@/server/models";
 
@@ -135,37 +134,7 @@ async function main() {
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
   console.log("✓ Indexes in sync");
 
-  await Template.updateOne(
-    { company: null, channel: "EMAIL", name: "Restaurant Introduction" },
-    {
-      $setOnInsert: {
-        company: null,
-        channel: "EMAIL",
-        name: "Restaurant Introduction",
-        category: "Introduction",
-        subject: "Helping {{business_name}} get more online orders",
-        html: `<p>Hi {{contact_name}},</p>
-<p>I came across <strong>{{business_name}}</strong> in {{city}} and loved what I saw. We help restaurants like yours grow with a fast website, online ordering and local marketing.</p>
-<p>Would you be open to a 15-minute call this week?</p>
-<p>Best regards,<br/>{{sender_name}}<br/>{{sender_email}}</p>
-<p style="font-size:12px;color:#6b7280">If you'd rather not hear from us, <a href="{{unsubscribe_url}}">unsubscribe here</a>.</p>`,
-      },
-    },
-    { upsert: true },
-  );
-  console.log("✓ Starter email template ready");
-
-  // Ready-made sales emails (one per category + a follow-up sequence), shared with every company. Added once:
-  // templates the Super Admin later edits or deletes are left alone on the next deploy.
-  if (!(await Counter.exists({ _id: "seed:sales-templates:v1" }))) {
-    let added = 0;
-    for (const t of SALES_TEMPLATES) {
-      const r = await Template.updateOne({ company: null, channel: "EMAIL", name: t.name }, { $setOnInsert: { company: null, channel: "EMAIL", ...t } }, { upsert: true });
-      added += r.upsertedCount;
-    }
-    await Counter.create({ _id: "seed:sales-templates:v1", seq: 1 });
-    console.log(`✓ Sales template library added (${added} new)`);
-  }
+  await ensureTestTemplate();
   await mongoose.disconnect();
 }
 
@@ -186,4 +155,40 @@ async function backfillWhatsappCompanies() {
     }
   }
   if (n) console.log(`✓ Linked ${n} WhatsApp number(s) to their company`);
+}
+
+const TEST_TEMPLATE = {
+  name: "Test template",
+  category: "Test",
+  subject: "Test email for {{business_name}}",
+  html: `<p>Hi {{contact_name}},</p>
+<p>This is a <strong>test template</strong> to check that sending works for <strong>{{business_name}}</strong> in {{city}}.</p>
+<p>Copy it, or create your own template, before writing to real customers.</p>
+<p>Best regards,<br/>{{sender_name}}<br/>{{sender_email}}</p>
+<p style="font-size:12px;color:#6b7280">If you'd rather not hear from us, <a href="{{unsubscribe_url}}">unsubscribe here</a>.</p>`,
+};
+
+/**
+ * Platform (Super Admin) templates: just one test template, so a new company (and the Super Admin) can try a
+ * send on day one. Once, remove the older platform templates (the starter and the sales library), except any
+ * an active campaign still uses. Templates the Super Admin creates afterwards are left alone.
+ */
+async function ensureTestTemplate() {
+  await Template.updateOne(
+    { company: null, owner: null, channel: "EMAIL", name: TEST_TEMPLATE.name },
+    { $setOnInsert: { company: null, owner: null, channel: "EMAIL", ...TEST_TEMPLATE } },
+    { upsert: true },
+  );
+  console.log("✓ Test template ready");
+
+  const key = "seed:platform-templates-trim:v1";
+  if (await Counter.exists({ _id: key })) return;
+  const platform = await Template.find({ company: null, name: { $ne: TEST_TEMPLATE.name } }).select("_id name").lean();
+  const inUse = new Set(
+    (await Campaign.find({ template: { $in: platform.map((t) => t._id) }, status: { $in: ["RUNNING", "SCHEDULED", "PAUSED"] } }).distinct("template")).map(String),
+  );
+  const remove = platform.filter((t) => !inUse.has(String(t._id)));
+  if (remove.length) await Template.deleteMany({ _id: { $in: remove.map((t) => t._id) } });
+  await Counter.create({ _id: key, seq: 1 });
+  console.log(`✓ Removed ${remove.length} platform template(s)${inUse.size ? `; kept ${inUse.size} used by active campaigns` : ""}`);
 }

@@ -194,6 +194,10 @@ export type TemplateRow = {
   _id: string;
   /** A platform template from the Super Admin (read-only for companies). */
   platform?: boolean;
+  /** An employee's own template (null = shared with the team). */
+  owner?: { _id: string; name: string } | null;
+  personal?: boolean;
+  mine?: boolean;
   canEdit?: boolean;
   name: string;
   channel: Channel;
