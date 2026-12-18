@@ -24,8 +24,13 @@ import { LogoMark } from "./logo";
 type DueFollowUp = { _id: string; title: string; dueAt: string; lead?: { _id: string; name: string } };
 type Notice = { id: string; type: string; title: string; body: string | null; link: string | null; read: boolean; at: string };
 
+function companyInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+}
+
 export function Topbar({ onMenu }: { onMenu: () => void }) {
-  const { me, has } = useMe();
+  const { me, has, isSuperAdmin } = useMe();
   const router = useRouter();
   const qc = useQueryClient();
   const { data: due } = useQuery({
@@ -58,12 +63,29 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
       <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenu} aria-label="Open menu">
         <Menu />
       </Button>
-      <Link href="/dashboard" className="flex items-center gap-2.5">
-        <LogoMark />
-        <div className="hidden leading-tight sm:block">
-          <div className="text-[17px] font-bold tracking-tight text-[#0f2a4a]">Laximo Tech Solutions</div>
-          <div className="text-[11px] text-slate-500">AI · Software · Cloud · Web · Mobile · Digital Marketing</div>
-        </div>
+      {/* Only the Super Admin works as Laximo Tech Solutions; everyone else sees their own company. */}
+      <Link href="/dashboard" className="flex min-w-0 items-center gap-2.5">
+        {!me ? (
+          <span className="size-9 shrink-0 animate-pulse rounded-lg bg-slate-100" />
+        ) : isSuperAdmin || !me.companyName ? (
+          <>
+            <LogoMark />
+            <div className="hidden leading-tight sm:block">
+              <div className="text-[17px] font-bold tracking-tight text-[#0f2a4a]">Laximo Tech Solutions</div>
+              <div className="text-[11px] text-slate-500">AI · Software · Cloud · Web · Mobile · Digital Marketing</div>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#0ea5b7] to-[#1e3a8a] text-sm font-bold text-white">
+              {companyInitials(me.companyName)}
+            </span>
+            <div className="hidden min-w-0 leading-tight sm:block">
+              <div className="max-w-[16rem] truncate text-[17px] font-bold tracking-tight text-[#0f2a4a]">{me.companyName}</div>
+              <div className="text-[11px] text-slate-500">Company Workspace</div>
+            </div>
+          </>
+        )}
       </Link>
       <div className="mx-3 hidden h-9 w-px bg-slate-200 lg:block" />
       <div className="hidden items-center gap-2.5 lg:flex">
