@@ -91,8 +91,11 @@ Template variables include `{{name}}`, `{{company}}`, `{{city}}` and `{{employee
 
 ## Email Inbox (Gmail-style)
 
-- **Folders:** Inbox (lead replies read from the company mailboxes), Starred, Sent (everything emailed to your leads, campaigns included) and Trash. Search, unread filter, per-mailbox filter, and bulk select (mark read / unread, star, delete, restore, delete forever).
-- **Compose:** a docked "New message" window (minimise / full screen) with From, To / Cc / Bcc (with suggestions from your leads), subject, templates, the visual / HTML editor and attachments (up to 10 files, 8 MB in total; program and script files are blocked). Each To address is matched to a lead or added as one, so replies come back to the Inbox.
+- **Layout:** like Gmail: a full-width list (sender, subject - preview, time; unread in bold, lead replies tagged *Lead*), and an email opens full width with a back arrow. The mailbox you are signed in as is at the top right.
+- **Which mail comes in:** each mailbox is set under **Email → Inbox shows**: *All mail* (the default: everything in the mailbox's inbox, read from the last 14 days on) or *Lead replies only*. Lead replies are seen by the lead's owner and their Company Admin; any other mail by everyone who can use that mailbox (its access setting). Answering such an email adds the sender as a lead and links the conversation.
+- **Folders:** Inbox, Starred, Drafts, Sent (everything emailed to your leads, campaigns included) and Trash. Search, unread filter, per-mailbox filter, and bulk select (mark read / unread, star, delete, restore, delete forever, discard drafts).
+- **Compose:** a docked "New message" window (minimise / full screen) with From, To / Cc / Bcc (with suggestions from your leads), subject, templates and attachments (up to 10 files, 8 MB in total; program and script files are blocked). It opens with a simple editor (bold, italic, underline, lists, links); switch to the full *Visual editor*, *HTML* or *Preview* for a designed email. Picking a template opens the visual editor. Each To address is matched to a lead or added as one, so replies come back to the Inbox.
+- **Drafts:** what you write is saved a moment after you stop typing ("Draft saved"). ✕ closes the window and keeps the draft; the bin discards it. Drafts are personal and don't keep attachments.
 - **Reply, Reply all, Forward** inside the conversation. Replies go out from the mailbox the conversation is on, in the same thread (`In-Reply-To` / `References`, and the Gmail thread id); the original is quoted below. Reply all copies everyone on the original except your own mailbox.
 - **Safety:** unsubscribed and do-not-contact addresses are refused; HTML is sanitised; received mail is shown in a sandboxed frame; sending counts against the mailbox's daily limit.
 - **Delete** moves the email to Trash (and to the mailbox's Trash). Restore brings it back (Gmail mailboxes also restore it in Gmail). Delete forever removes the content; a trace is kept so the next mailbox check doesn't bring it back. Removing mail from Sent hides it there only; the lead's history keeps it.
@@ -116,8 +119,9 @@ All under the session cookie; responses are JSON; errors are `{ error }` with a 
 | `GET /api/whatsapp/media/:messageId[?download=1]` | can see chat | Stream an attachment from Meta |
 | `PUT /api/whatsapp-accounts/:id/assign` `{ userId \| null }` | Company Admin | Assign a number to an employee |
 | `POST /api/leads/assign` `{ ids, userIds, mode: "single" \| "round_robin" }` | Company Admin | Assign / reassign leads |
-| `GET /api/inbox?folder=inbox\|starred\|sent\|trash&q&unread=1&account&page` | `email` feature | Inbox folders |
-| `POST /api/inbox/send` (JSON, or multipart `payload` + `files`) `{ mode: "new"\|"reply"\|"reply_all"\|"forward", sourceKind?, sourceId?, accountId?, to, cc, bcc, subject, html }` | `email` feature | Send mail from the Inbox |
+| `GET /api/inbox?folder=inbox\|starred\|drafts\|sent\|trash&q&unread=1&account&page` | `email` feature | Inbox folders |
+| `POST /api/inbox/drafts` · `GET`, `PUT`, `DELETE /api/inbox/drafts/:id` | `email` feature (own drafts) | Save / open / update / discard a draft |
+| `POST /api/inbox/send` (JSON, or multipart `payload` + `files`) `{ mode: "new"\|"reply"\|"reply_all"\|"forward", sourceKind?, sourceId?, accountId?, to, cc, bcc, subject, html, draftId? }` | `email` feature | Send mail from the Inbox |
 | `PATCH /api/inbox/:id` `{ read?, starred?, restore? }` · `DELETE /api/inbox/:id[?forever=1]` | `email` feature | Read / star / trash / restore / delete forever |
 | `GET`, `DELETE /api/inbox/sent/:id` | `email` feature | Read a sent email · remove it from Sent |
 | `POST /api/inbox/bulk` `{ kind, ids, action }` | `email` feature | Bulk actions |

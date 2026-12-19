@@ -23,6 +23,10 @@ const emailAccountSchema = new Schema(
     /** Reading lead replies into the CRM Inbox (IMAP for SMTP senders, the Gmail API for Gmail). */
     inbox: {
       enabled: { type: Boolean, default: true },
+      /** What the Inbox brings in: every email in the mailbox ("ALL"), or only replies from leads ("LEADS"). */
+      scope: { type: String, enum: ["ALL", "LEADS"], default: "ALL" },
+      /** The scope the sync cursor was last started for; when it changes, the last 14 days are read again. */
+      scopeApplied: String,
       lastSyncAt: Date,
       /** Highest IMAP UID already looked at, valid while the folder's UIDVALIDITY stays the same. */
       lastUid: Number,

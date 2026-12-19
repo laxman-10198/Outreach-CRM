@@ -2,8 +2,9 @@ import { Types } from "mongoose";
 import { INBOX_FOLDERS } from "@/lib/schemas";
 import { authed } from "@/server/lib/api";
 import { accountFilter } from "@/server/lib/accounts";
+import { inboxScope } from "@/server/lib/inbox-scope";
 import { requestOwnerFilter } from "@/server/lib/scope";
-import { CampaignMessage, EmailAccount, InboxMessage, Lead } from "@/server/models";
+import { CampaignMessage, EmailAccount, InboxMessage, Lead, MailDraft } from "@/server/models";
 import { htmlToText } from "@/server/services/template.service";
 
 const PAGE = 30;
@@ -12,30 +13,57 @@ type Folder = (typeof INBOX_FOLDERS)[number];
 const rx = (q: string) => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
 /**
- * The Inbox folders: Inbox (lead replies), Starred, Sent (everything sent by email to the user's leads) and Trash.
- * A user sees their own leads' mail; a Company Admin the whole company's.
+ * The Inbox folders: Inbox, Starred, Drafts (the user's own), Sent (everything sent by email to the user's leads)
+ * and Trash. Received mail: lead replies are seen by the lead's owner (a Company Admin sees the company's), other
+ * mail by everyone who can use the mailbox it arrived in.
  */
 export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   const sp = new URL(req.url).searchParams;
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const folder: Folder = (INBOX_FOLDERS as readonly string[]).includes(sp.get("folder") ?? "") ? (sp.get("folder") as Folder) : "inbox";
-  const scope = await requestOwnerFilter(user, req);
+  const owners = await requestOwnerFilter(user, req);
+  const scope = await inboxScope(user, req);
   const account = sp.get("account");
   const accountId = account && Types.ObjectId.isValid(account) ? new Types.ObjectId(account) : null;
   const q = sp.get("q")?.trim().slice(0, 100);
 
-  const inScope = { ...scope, ...(accountId ? { emailAccount: accountId } : {}) };
-  const [unread, starred, trash] = await Promise.all([
-    InboxMessage.countDocuments({ ...scope, deletedAt: null, readAt: null }),
-    InboxMessage.countDocuments({ ...scope, deletedAt: null, starredAt: { $ne: null } }),
-    InboxMessage.countDocuments({ ...scope, deletedAt: { $ne: null }, purgedAt: null }),
+  const byAccount = accountId ? { emailAccount: accountId } : {};
+  const [unread, starred, trash, drafts] = await Promise.all([
+    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: null, readAt: null }),
+    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: null, starredAt: { $ne: null } }),
+    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: { $ne: null }, purgedAt: null }),
+    MailDraft.countDocuments({ owner: user.id }),
   ]);
 
   let items: Record<string, unknown>[] = [];
   let total = 0;
 
-  if (folder === "sent") {
-    const filter: Record<string, unknown> = { ...inScope, channel: "EMAIL", sentAt: { $ne: null }, hiddenAt: null };
+  if (folder === "drafts") {
+    const filter: Record<string, unknown> = { owner: user.id };
+    if (q) filter.$or = [{ to: rx(q) }, { subject: rx(q) }, { snippet: rx(q) }];
+    const [rows, count] = await Promise.all([
+      MailDraft.find(filter).select("to subject snippet updatedAt mode").sort({ updatedAt: -1 }).skip((page - 1) * PAGE).limit(PAGE).lean(),
+      MailDraft.countDocuments(filter),
+    ]);
+    total = count;
+    items = rows.map((r) => ({
+      id: String(r._id),
+      kind: "draft",
+      leadId: null,
+      leadName: null,
+      account: null,
+      name: r.to?.length ? r.to.join(", ") : "(no recipients)",
+      email: r.to?.[0] ?? "",
+      subject: r.subject ?? "",
+      snippet: r.snippet ?? "",
+      at: r.updatedAt,
+      read: true,
+      starred: false,
+      campaign: false,
+      attachments: 0,
+    }));
+  } else if (folder === "sent") {
+    const filter: Record<string, unknown> = { ...owners, ...byAccount, channel: "EMAIL", sentAt: { $ne: null }, hiddenAt: null };
     if (q) filter.$or = [{ to: rx(q) }, { recipients: rx(q) }, { subject: rx(q) }];
     const [rows, count] = await Promise.all([
       CampaignMessage.find(filter)
@@ -66,12 +94,13 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       attachments: (r.attachments ?? []).length,
     }));
   } else {
-    const filter: Record<string, unknown> = { ...inScope };
+    const filter: Record<string, unknown> = { ...scope, ...byAccount };
     if (folder === "trash") Object.assign(filter, { deletedAt: { $ne: null }, purgedAt: null });
     else filter.deletedAt = null;
     if (folder === "starred") filter.starredAt = { $ne: null };
     if (sp.get("unread") === "1") filter.readAt = null;
-    if (q) filter.$or = [{ fromEmail: rx(q) }, { fromName: rx(q) }, { subject: rx(q) }, { snippet: rx(q) }];
+    // The scope is an $or already: the search goes alongside it.
+    if (q) filter.$and = [{ $or: [{ fromEmail: rx(q) }, { fromName: rx(q) }, { subject: rx(q) }, { snippet: rx(q) }] }];
     const [rows, count] = await Promise.all([
       InboxMessage.find(filter)
         .select("lead emailAccount fromEmail fromName subject snippet receivedAt readAt starredAt attachments")
@@ -87,7 +116,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
     items = rows.map((r) => ({
       id: String(r._id),
       kind: "in",
-      leadId: String(r.lead),
+      leadId: r.lead ? String(r.lead) : null,
       leadName: leads.get(String(r.lead)) ?? null,
       account: accounts.get(String(r.emailAccount)) ?? null,
       name: r.fromName || leads.get(String(r.lead)) || r.fromEmail,
@@ -111,7 +140,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
     total,
     page,
     pageSize: PAGE,
-    counts: { unread, starred, trash },
+    counts: { unread, starred, trash, drafts },
     // Kept for the sidebar badge and older clients.
     unread,
     mailboxes: mailboxes.map((m) => ({
@@ -124,6 +153,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       sendError: m.lastError ?? null,
       dailyLimit: m.dailyLimit ?? null,
       enabled: m.inbox?.enabled !== false,
+      scope: m.inbox?.scope === "LEADS" ? "LEADS" : "ALL",
       lastSyncAt: m.inbox?.lastSyncAt ?? null,
       error: m.inbox?.error ?? null,
     })),

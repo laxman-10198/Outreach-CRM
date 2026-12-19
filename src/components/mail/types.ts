@@ -1,10 +1,11 @@
-export type Folder = "inbox" | "starred" | "sent" | "trash";
+export type Folder = "inbox" | "starred" | "drafts" | "sent" | "trash";
 export type MailKind = "in" | "out";
 
 export type MailRow = {
   id: string;
-  kind: MailKind;
-  leadId: string;
+  kind: MailKind | "draft";
+  /** Unset for mail that isn't from a lead. */
+  leadId: string | null;
   leadName: string | null;
   account: string | null;
   /** Sender (received mail) or recipients (sent mail). */
@@ -28,7 +29,12 @@ export type Mailbox = {
   connected?: boolean;
   sendError?: string | null;
   dailyLimit?: number | null;
-  enabled: boolean; lastSyncAt: string | null; error: string | null };
+  enabled: boolean;
+  /** "ALL": every email in the mailbox comes in; "LEADS": only lead replies. */
+  scope?: "ALL" | "LEADS";
+  lastSyncAt: string | null;
+  error: string | null;
+};
 
 export type MailList = {
   folder: Folder;
@@ -36,7 +42,7 @@ export type MailList = {
   total: number;
   page: number;
   pageSize: number;
-  counts: { unread: number; starred: number; trash: number };
+  counts: { unread: number; starred: number; trash: number; drafts?: number };
   mailboxes: Mailbox[];
 };
 
@@ -96,7 +102,28 @@ export type ComposeSource = {
   quotePreview: string;
 };
 
-export type ComposeRequest = { mode: ComposeMode; source?: ComposeSource; to?: string[] };
+/** A saved draft, opened again in the compose window. */
+export type DraftData = {
+  id: string;
+  mode: ComposeMode;
+  sourceKind: MailKind | null;
+  sourceId: string | null;
+  accountId: string | null;
+  account: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  html: string;
+};
+
+export type ComposeRequest = { mode: ComposeMode; source?: ComposeSource; to?: string[]; draft?: DraftData };
+
+/** What a reply / forward draft was written against, enough to send it and show where it goes. */
+export function draftSource(d: DraftData): ComposeSource | undefined {
+  if (d.mode === "new" || !d.sourceKind || !d.sourceId) return undefined;
+  return { kind: d.sourceKind, id: d.sourceId, fromEmail: d.to[0] ?? "", to: d.to, cc: d.cc, subject: d.subject, account: d.account ?? "", quotePreview: "" };
+}
 
 export const addressOf = (s: string) => (s.match(/<([^>]+)>/)?.[1] ?? s).trim().toLowerCase();
 

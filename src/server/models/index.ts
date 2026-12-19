@@ -20,3 +20,4 @@ export * from "./inbox-message";
 export * from "./wa-conversation";
 export * from "./wa-message";
 export * from "./notification";
+export * from "./mail-draft";

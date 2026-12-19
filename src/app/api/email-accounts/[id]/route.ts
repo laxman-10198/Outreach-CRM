@@ -6,10 +6,11 @@ import { conflict, notFound } from "@/server/lib/errors";
 import { Campaign, EmailAccount } from "@/server/models";
 
 export const PATCH = authed<{ id: string }>({}, async ({ req, user, params }) => {
-  const { inboxEnabled, ...b } = await parseBody(req, emailAccountUpdateSchema);
+  const { inboxEnabled, inboxScope, ...b } = await parseBody(req, emailAccountUpdateSchema);
   assertCanManageAccount(user, await EmailAccount.findById(params.id).select("createdBy").lean());
   const set: Record<string, unknown> = { ...b };
   if (inboxEnabled !== undefined) set["inbox.enabled"] = inboxEnabled;
+  if (inboxScope !== undefined) set["inbox.scope"] = inboxScope;
   const a = await EmailAccount.findByIdAndUpdate(params.id, { $set: set }, { returnDocument: "after" }).lean();
   if (!a) throw notFound();
   await audit(req, user.id, "email_account.update", "emailAccount", params.id, set);

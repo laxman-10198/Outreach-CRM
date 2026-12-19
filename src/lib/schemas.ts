@@ -180,6 +180,8 @@ export const emailAccountUpdateSchema = z.object({
   active: z.boolean().optional(),
   /** Read lead replies from this mailbox into the Inbox. */
   inboxEnabled: z.boolean().optional(),
+  /** What the Inbox brings in from this mailbox: all mail, or only replies from leads. */
+  inboxScope: z.enum(["ALL", "LEADS"]).optional(),
 });
 
 /** Which employees may use a company sender (email address or WhatsApp number). */
@@ -380,10 +382,10 @@ export const inboxUpdateSchema = z
   .object({ read: z.boolean().optional(), starred: z.boolean().optional(), restore: z.literal(true).optional() })
   .refine((v) => v.read !== undefined || v.starred !== undefined || v.restore, "Nothing to change");
 
-export const INBOX_FOLDERS = ["inbox", "starred", "sent", "trash"] as const;
+export const INBOX_FOLDERS = ["inbox", "starred", "drafts", "sent", "trash"] as const;
 
 export const inboxBulkSchema = z.object({
-  kind: z.enum(["in", "out"]).default("in"),
+  kind: z.enum(["in", "out", "draft"]).default("in"),
   ids: z.array(objectId).min(1).max(100),
   action: z.enum(["read", "unread", "star", "unstar", "trash", "restore", "delete_forever"]),
 });
@@ -402,6 +404,21 @@ export const inboxSendSchema = z
     bcc: addressList,
     subject: z.string().trim().max(500).default(""),
     html: z.string().max(500_000).default(""),
+    /** The saved draft this was written in: removed once sent. */
+    draftId: objectId.optional(),
   })
   .refine((v) => v.mode === "new" || (v.sourceKind && v.sourceId), { message: "Pick the message to reply to", path: ["sourceId"] })
   .refine((v) => v.mode === "reply" || v.mode === "reply_all" || v.accountId, { message: "Pick the account to send from", path: ["accountId"] });
+
+/** A compose-window draft, saved as it is written. Addresses aren't checked until it is sent. */
+export const mailDraftSchema = z.object({
+  mode: z.enum(["new", "reply", "reply_all", "forward"]).default("new"),
+  sourceKind: z.enum(["in", "out"]).optional(),
+  sourceId: objectId.optional(),
+  accountId: objectId.optional(),
+  to: addressList,
+  cc: addressList,
+  bcc: addressList,
+  subject: z.string().max(500).default(""),
+  html: z.string().max(500_000).default(""),
+});

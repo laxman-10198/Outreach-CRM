@@ -8,14 +8,18 @@ import { GMAIL_MODIFY, gmailAccessToken, type GmailCredentials, type SmtpCredent
 import { logActivity } from "./activity.service";
 
 /**
- * Lead replies → the CRM Inbox.
- * Each sending account's inbox is read (IMAP for SMTP senders, the Gmail API for Gmail) and only mail
- * from an address that account has already emailed, or that answers one of its messages, is kept.
- * Everything else in the mailbox (OTP codes, bills, newsletters, colleagues…) is never stored.
+ * Mailboxes → the CRM Inbox.
+ * Each mailbox's inbox is read (IMAP for SMTP senders, the Gmail API for Gmail).
+ * - Mailboxes set to "ALL" (the default) bring in every email, like a mail client. Mail that answers one we
+ *   sent is linked to the lead; the rest belongs to the mailbox and is seen by everyone who can use it.
+ * - Mailboxes set to "LEADS" keep only mail from an address they have emailed, or that answers one of their
+ *   messages; everything else in the mailbox is never stored.
  */
 
 const FIRST_SYNC_DAYS = 14;
 const MAX_PER_RUN = 200;
+/** Gmail ids listed per run while catching up (oldest are read first). */
+const MAX_LISTED = 1000;
 const MAX_SIZE = 10 * 1024 * 1024; // skip anything bigger than 10 MB (attachments): it stays in the mailbox
 const MAX_HTML = 300_000;
 const MAX_TEXT = 100_000;
@@ -25,8 +29,17 @@ type AccountDoc = {
   type: "GMAIL" | "SMTP";
   email: string;
   credentials: string;
-  inbox?: { lastUid?: number | null; uidValidity?: string | null; gmailAfter?: number | null } | null;
+  inbox?: {
+    lastUid?: number | null;
+    uidValidity?: string | null;
+    gmailAfter?: number | null;
+    scope?: string | null;
+    scopeApplied?: string | null;
+  } | null;
 };
+
+/** Whether this mailbox brings in all its mail (not only lead replies). */
+const takesAll = (account: AccountDoc) => account.inbox?.scope !== "LEADS";
 
 // ─── Matching ──────────────────────────────────────────────────────────────
 
@@ -93,8 +106,8 @@ function snippetOf(text: string) {
     .slice(0, 200);
 }
 
-/** Stores one parsed reply. Returns true if it was new. */
-async function saveReply(
+/** Stores one parsed email. Returns true if it was new. */
+async function saveMail(
   account: AccountDoc,
   mail: ParsedMail,
   where: { imapUid?: number; imapFolder?: string; gmailId?: string; gmailThreadId?: string },
@@ -103,23 +116,21 @@ async function saveReply(
   if (!from.email || from.email === account.email) return false;
   const refs = [...messageIds(mail.inReplyTo), ...messageIds(mail.references)];
   const outbound = await matchOutbound(account._id, from.email, refs);
-  if (!outbound) return false;
-  const lead = await Lead.findById(outbound.lead).select("owner").lean();
-  if (!lead?.owner) return false;
+  const lead = outbound ? await Lead.findById(outbound.lead).select("owner").lean() : null;
+  // Not a lead's reply: kept only when the mailbox brings in all its mail.
+  const fromLead = Boolean(outbound && lead?.owner);
+  if (!fromLead && !takesAll(account)) return false;
 
   const messageId = mail.messageId || `<${where.gmailId ?? `${where.imapFolder}-${where.imapUid}`}@${account.email}>`;
   if (await InboxMessage.exists({ emailAccount: account._id, messageId })) return false;
 
   const text = (mail.text ?? "").slice(0, MAX_TEXT);
   const html = typeof mail.html === "string" ? mail.html.slice(0, MAX_HTML) : undefined;
-  const contact = await Contact.findOne({ lead: lead._id, normalizedEmail: from.email }).select("_id").lean();
+  const contact = fromLead ? await Contact.findOne({ lead: lead!._id, normalizedEmail: from.email }).select("_id").lean() : null;
   try {
     await InboxMessage.create({
       emailAccount: account._id,
-      lead: lead._id,
-      contact: contact?._id,
-      inReplyToMessage: outbound._id,
-      owner: lead.owner,
+      ...(fromLead ? { lead: lead!._id, contact: contact?._id, inReplyToMessage: outbound!._id, owner: lead!.owner } : {}),
       fromEmail: from.email,
       fromName: from.name,
       to: account.email,
@@ -143,6 +154,7 @@ async function saveReply(
     throw e;
   }
 
+  if (!fromLead || !outbound || !lead) return true;
   if (!outbound.repliedAt) await CampaignMessage.updateOne({ _id: outbound._id }, { $set: { repliedAt: mail.date ?? new Date() } });
   await logActivity({
     lead: lead._id,
@@ -221,14 +233,15 @@ async function syncImap(account: AccountDoc) {
             size: m.size ?? 0,
           });
         }
-        const emailed = await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
-        const refHits = await sentIds(account._id, heads.flatMap((h) => h.refs));
+        const all = takesAll(account);
+        const emailed = all ? new Set<string>() : await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
+        const refHits = all ? new Set<string>() : await sentIds(account._id, heads.flatMap((h) => h.refs));
         for (const h of heads) {
           if (h.size > MAX_SIZE || h.from === account.email) continue;
-          if (!emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;
+          if (!all && !emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;
           const msg = await client.fetchOne(String(h.uid), { source: true }, { uid: true });
           if (!msg || !msg.source) continue;
-          if (await saveReply(account, await simpleParser(msg.source), { imapUid: h.uid, imapFolder: "INBOX" })) added++;
+          if (await saveMail(account, await simpleParser(msg.source), { imapUid: h.uid, imapFolder: "INBOX" })) added++;
         }
       }
       const maxUid = uids.length ? uids[uids.length - 1] : lastUid || Number(box.uidNext) - 1;
@@ -270,12 +283,28 @@ async function syncGmail(account: AccountDoc) {
   if (!gmailCanRead(creds)) throw new InboxAccessError("Reconnect this Gmail account to let the CRM read lead replies.");
   const after = account.inbox?.gmailAfter ?? Date.now() - FIRST_SYNC_DAYS * 86400_000;
   const q = `in:inbox -from:me after:${Math.floor(after / 1000)}`;
-  const list = await gmailFetch<{ messages?: { id: string; threadId: string }[] }>(id, creds, `messages?maxResults=${MAX_PER_RUN}&q=${encodeURIComponent(q)}`);
+  // Gmail lists newest first. Collect the ids (a few pages while catching up), then read the oldest first,
+  // so a busy mailbox is caught up over several runs without skipping anything.
+  const listed: { id: string; threadId: string }[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await gmailFetch<{ messages?: { id: string; threadId: string }[]; nextPageToken?: string }>(
+      id,
+      creds,
+      `messages?maxResults=500&q=${encodeURIComponent(q)}${pageToken ? `&pageToken=${pageToken}` : ""}`,
+    );
+    listed.push(...(page.messages ?? []));
+    pageToken = page.nextPageToken;
+  } while (pageToken && listed.length < MAX_LISTED);
+  const known = new Set(
+    (await InboxMessage.find({ emailAccount: account._id, gmailId: { $in: listed.map((m) => m.id) } }).distinct("gmailId")).map(String),
+  );
+  const todo = listed.filter((m) => !known.has(m.id)).reverse();
+  const batch = todo.slice(0, MAX_PER_RUN);
   let newest = after;
   let added = 0;
   const heads: { id: string; threadId: string; from: string; refs: string[]; size: number }[] = [];
-  for (const m of list.messages ?? []) {
-    if (await InboxMessage.exists({ emailAccount: account._id, gmailId: m.id })) continue;
+  for (const m of batch) {
     const meta = await gmailFetch<{ internalDate?: string; sizeEstimate?: number; payload?: { headers?: { name: string; value: string }[] } }>(
       id,
       creds,
@@ -292,16 +321,18 @@ async function syncGmail(account: AccountDoc) {
     });
     newest = Math.max(newest, Number(meta.internalDate ?? 0));
   }
-  const emailed = await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
-  const refHits = await sentIds(account._id, heads.flatMap((h) => h.refs));
+  const all = takesAll(account);
+  const emailed = all ? new Set<string>() : await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
+  const refHits = all ? new Set<string>() : await sentIds(account._id, heads.flatMap((h) => h.refs));
   for (const h of heads) {
     if (h.size > MAX_SIZE || h.from === account.email) continue;
-    if (!emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;
+    if (!all && !emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;
     const raw = await gmailFetch<{ raw?: string }>(id, creds, `messages/${h.id}?format=raw`);
     if (!raw.raw) continue;
-    if (await saveReply(account, await simpleParser(Buffer.from(raw.raw, "base64url")), { gmailId: h.id, gmailThreadId: h.threadId })) added++;
+    if (await saveMail(account, await simpleParser(Buffer.from(raw.raw, "base64url")), { gmailId: h.id, gmailThreadId: h.threadId })) added++;
   }
-  // Gmail's after: is in whole seconds; keep a small overlap (duplicates are skipped).
+  // Continue from the newest one read: while catching up, the rest is listed again next run. Gmail's after: is
+  // in whole seconds; keep a small overlap (duplicates are skipped).
   await EmailAccount.updateOne({ _id: account._id }, { $set: { "inbox.gmailAfter": Math.max(after, newest - 60_000) } });
   return added;
 }
@@ -312,6 +343,15 @@ async function syncGmail(account: AccountDoc) {
 export async function syncInbox(accountId: string) {
   const account = (await EmailAccount.findById(accountId).select("+credentials").lean()) as (AccountDoc & { active?: boolean; inbox?: { enabled?: boolean } }) | null;
   if (!account || account.active === false || account.inbox?.enabled === false) return { skipped: true };
+  // Switched between "all mail" and "lead replies only": read the last couple of weeks again.
+  const scope = account.inbox?.scope === "LEADS" ? "LEADS" : "ALL";
+  if (account.inbox?.scopeApplied !== scope) {
+    await EmailAccount.updateOne(
+      { _id: account._id },
+      { $set: { "inbox.scopeApplied": scope }, $unset: { "inbox.lastUid": 1, "inbox.uidValidity": 1, "inbox.gmailAfter": 1 } },
+    );
+    account.inbox = { ...account.inbox, lastUid: null, uidValidity: null, gmailAfter: null, scopeApplied: scope };
+  }
   try {
     const added = account.type === "GMAIL" ? await syncGmail(account) : await syncImap(account);
     await EmailAccount.updateOne({ _id: account._id }, { $set: { "inbox.lastSyncAt": new Date() }, $unset: { "inbox.error": 1 } });

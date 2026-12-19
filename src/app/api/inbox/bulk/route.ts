@@ -3,8 +3,9 @@ import { inboxBulkSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { badRequest } from "@/server/lib/errors";
+import { inboxScope } from "@/server/lib/inbox-scope";
 import { ownerFilter } from "@/server/lib/scope";
-import { CampaignMessage, InboxMessage } from "@/server/models";
+import { CampaignMessage, InboxMessage, MailDraft } from "@/server/models";
 import { trashInMailbox } from "@/server/services/inbox.service";
 import { restoreInMailbox } from "@/server/services/mailbox.service";
 
@@ -13,6 +14,12 @@ export const POST = authed({ feature: "email", rateLimit: { limit: 60, windowSec
   const { kind, ids, action } = await parseBody(req, inboxBulkSchema);
   const _id = { $in: ids.map((id) => new Types.ObjectId(id)) };
 
+  if (kind === "draft") {
+    if (action !== "trash" && action !== "delete_forever") throw badRequest("Drafts can only be discarded");
+    const r = await MailDraft.deleteMany({ _id, owner: user.id });
+    return { ok: true, count: r.deletedCount };
+  }
+
   if (kind === "out") {
     if (action !== "trash") throw badRequest("Sent mail can only be removed from the Sent folder");
     const r = await CampaignMessage.updateMany({ _id, ...ownerFilter(user), channel: "EMAIL" }, { $set: { hiddenAt: new Date() } });
@@ -20,7 +27,7 @@ export const POST = authed({ feature: "email", rateLimit: { limit: 60, windowSec
     return { ok: true, count: r.modifiedCount };
   }
 
-  const scope = { _id, ...ownerFilter(user), purgedAt: null };
+  const scope = { _id, ...(await inboxScope(user)), purgedAt: null };
   const now = new Date();
   let count = 0;
   switch (action) {

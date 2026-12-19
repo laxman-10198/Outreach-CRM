@@ -3,7 +3,7 @@ import { accountFilter } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { notFound } from "@/server/lib/errors";
-import { canSee } from "@/server/lib/scope";
+import { canSeeInbox } from "@/server/lib/inbox-scope";
 import type { SessionUser } from "@/server/lib/auth";
 import { EmailAccount, InboxMessage, Lead } from "@/server/models";
 import { trashInMailbox } from "@/server/services/inbox.service";
@@ -12,20 +12,20 @@ import { leadThread, restoreInMailbox } from "@/server/services/mailbox.service"
 async function load(user: SessionUser, id: string) {
   if (!/^[a-f\d]{24}$/i.test(id)) throw notFound("Message not found");
   const msg = await InboxMessage.findById(id).lean();
-  if (!msg || msg.purgedAt || !canSee(user, msg.owner)) throw notFound("Message not found");
+  if (!msg || msg.purgedAt || !(await canSeeInbox(user, msg))) throw notFound("Message not found");
   return msg;
 }
 
-/** One received email, plus the whole email conversation with that lead (sent and received), oldest first. */
+/** One received email, plus (for a lead's mail) the whole email conversation with that lead, oldest first. */
 export const GET = authed<{ id: string }>({ feature: "email" }, async ({ user, params }) => {
   const msg = await load(user, params.id);
   if (!msg.readAt) await InboxMessage.updateOne({ _id: msg._id }, { $set: { readAt: new Date(), readBy: user.id } });
 
   const [lead, account, canSend, thread] = await Promise.all([
-    Lead.findById(msg.lead).select("name email status").lean(),
+    msg.lead ? Lead.findById(msg.lead).select("name email status").lean() : null,
     EmailAccount.findById(msg.emailAccount).select("email displayName").lean(),
     EmailAccount.exists({ _id: msg.emailAccount, active: true, ...(await accountFilter(user)) }),
-    leadThread(msg.lead),
+    msg.lead ? leadThread(msg.lead) : [],
   ]);
 
   return {

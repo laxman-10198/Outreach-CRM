@@ -4,12 +4,18 @@ import { useState } from "react";
 import { Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MailComposer } from "./mail-composer";
-import type { ComposeRequest } from "./types";
+import { draftSource, type ComposeRequest } from "./types";
 
-/** Gmail-style "New message" window, docked bottom right; can be minimised or opened full size. */
+/**
+ * Gmail-style "New message" window, docked bottom right; can be minimised or opened full size.
+ * ✕ keeps what was written in Drafts; the bin discards it.
+ */
+type Size = "normal" | "min" | "max";
+
 export function ComposeWindow({ request, onClose }: { request: ComposeRequest; onClose: () => void }) {
-  const [size, setSize] = useState<"normal" | "min" | "max">("normal");
-  const title = request.mode === "forward" ? "Forward" : request.mode === "new" ? "New message" : "Reply";
+  const [size, setSize] = useState<Size>("normal");
+  const source = request.source ?? (request.draft ? draftSource(request.draft) : undefined);
+  const title = request.mode === "forward" ? "Forward" : request.mode === "new" ? (request.draft ? "Draft" : "New message") : "Reply";
 
   return (
     <>
@@ -28,42 +34,63 @@ export function ComposeWindow({ request, onClose }: { request: ComposeRequest; o
       >
         <MailComposer
           mode={request.mode}
-          source={request.source}
+          source={source}
           initialTo={request.to}
+          draft={request.draft}
           editorHeight={size === "max" ? 440 : 240}
           onSent={onClose}
           onDiscard={onClose}
+          onClose={onClose}
           collapsed={size === "min"}
+          fill
           className="h-full"
-          header={(discard) => (
-            <header
-              className="flex h-10 shrink-0 cursor-pointer items-center gap-1 bg-slate-800 pr-1 pl-4 text-sm text-white"
-              onClick={() => size === "min" && setSize("normal")}
-            >
-              <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-              <button
-                type="button"
-                className="rounded p-1.5 hover:bg-white/15"
-                aria-label={size === "min" ? "Restore" : "Minimise"}
-                onClick={(e) => (e.stopPropagation(), setSize(size === "min" ? "normal" : "min"))}
-              >
-                <Minus className="size-4" />
-              </button>
-              <button
-                type="button"
-                className="hidden rounded p-1.5 hover:bg-white/15 sm:block"
-                aria-label={size === "max" ? "Exit full screen" : "Full screen"}
-                onClick={(e) => (e.stopPropagation(), setSize(size === "max" ? "normal" : "max"))}
-              >
-                {size === "max" ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-              </button>
-              <button type="button" className="rounded p-1.5 hover:bg-white/15" aria-label="Close" onClick={(e) => (e.stopPropagation(), discard())}>
-                <X className="size-4" />
-              </button>
-            </header>
-          )}
+          header={<TitleBar title={title} size={size} setSize={setSize} />}
         />
       </div>
     </>
+  );
+}
+
+function TitleBar({
+  title,
+  size,
+  setSize,
+  close,
+}: {
+  title: string;
+  size: Size;
+  setSize: (s: Size) => void;
+  close?: () => void;
+  discard?: () => void;
+}) {
+  return (
+    <header className="flex h-10 shrink-0 cursor-pointer items-center gap-1 bg-slate-800 pr-1 pl-4 text-sm text-white" onClick={() => size === "min" && setSize("normal")}>
+      <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+      <button
+        type="button"
+        className="rounded p-1.5 hover:bg-white/15"
+        aria-label={size === "min" ? "Restore" : "Minimise"}
+        onClick={(e) => (e.stopPropagation(), setSize(size === "min" ? "normal" : "min"))}
+      >
+        <Minus className="size-4" />
+      </button>
+      <button
+        type="button"
+        className="hidden rounded p-1.5 hover:bg-white/15 sm:block"
+        aria-label={size === "max" ? "Exit full screen" : "Full screen"}
+        onClick={(e) => (e.stopPropagation(), setSize(size === "max" ? "normal" : "max"))}
+      >
+        {size === "max" ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+      </button>
+      <button
+        type="button"
+        className="rounded p-1.5 hover:bg-white/15"
+        aria-label="Save and close"
+        title="Save to Drafts and close"
+        onClick={(e) => (e.stopPropagation(), close?.())}
+      >
+        <X className="size-4" />
+      </button>
+    </header>
   );
 }

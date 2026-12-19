@@ -16,6 +16,7 @@ import { NewMessageButton } from "@/components/messages/new-message-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { SimpleSelect } from "@/components/common/simple-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { OwnerTag } from "@/components/common/owner-tag";
@@ -129,9 +130,23 @@ export function EmailView() {
                         onBlur={(e) => Number(e.target.value) !== a.dailyLimit && update.mutate({ id: a._id, body: { dailyLimit: Number(e.target.value) } })}
                       />
                     </label>
-                    <label className="flex items-center gap-2 text-sm" title="Show this mailbox's lead replies in the Inbox">
-                      Read replies
-                      <Switch checked={a.inbox?.enabled !== false} onCheckedChange={(v) => update.mutate({ id: a._id, body: { inboxEnabled: v } })} aria-label="Read replies" />
+                    {a.inbox?.enabled !== false && (
+                      <label className="flex items-center gap-2 text-sm" title="What this mailbox brings into the Inbox">
+                        Inbox shows
+                        <SimpleSelect
+                          className="h-8 w-40"
+                          value={a.inbox?.scope === "LEADS" ? "LEADS" : "ALL"}
+                          onChange={(v) => update.mutate({ id: a._id, body: { inboxScope: v } })}
+                          options={[
+                            { value: "ALL", label: "All mail" },
+                            { value: "LEADS", label: "Lead replies only" },
+                          ]}
+                        />
+                      </label>
+                    )}
+                    <label className="flex items-center gap-2 text-sm" title="Bring this mailbox's mail into the Inbox">
+                      Read mail
+                      <Switch checked={a.inbox?.enabled !== false} onCheckedChange={(v) => update.mutate({ id: a._id, body: { inboxEnabled: v } })} aria-label="Read mail" />
                     </label>
                     <label className="flex items-center gap-2 text-sm">
                       Active

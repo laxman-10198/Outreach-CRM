@@ -8,8 +8,9 @@ import type { SessionUser } from "../lib/auth";
 import { decryptJSON } from "../lib/crypto";
 import { badRequest, notFound, ProviderError } from "../lib/errors";
 import { normalizeEmail } from "../lib/normalize";
+import { canSeeInbox } from "../lib/inbox-scope";
 import { canSee } from "../lib/scope";
-import { CampaignMessage, Contact, EmailAccount, InboxMessage, Lead, User } from "../models";
+import { CampaignMessage, Contact, EmailAccount, InboxMessage, Lead, MailDraft, User } from "../models";
 import { logActivity } from "./activity.service";
 import { assertBillingOk } from "./billing.service";
 import { GMAIL_MODIFY, gmailAccessToken, sendEmail, type GmailCredentials } from "./email.service";
@@ -43,7 +44,8 @@ export type Upload = { name: string; type: string; size: number; data: Buffer };
 
 type Source = {
   kind: "in" | "out";
-  lead: Types.ObjectId;
+  /** Unset for received mail that isn't from a lead. */
+  lead?: Types.ObjectId | null;
   contact?: Types.ObjectId | null;
   emailAccount: Types.ObjectId;
   /** Who wrote it, for the quote header. */
@@ -58,13 +60,14 @@ type Source = {
   references: string;
   gmailThreadId: string | null;
   inboxId?: Types.ObjectId;
+  fromEmail?: string;
   unread?: boolean;
 };
 
 async function loadSource(user: SessionUser, kind: "in" | "out", id: string): Promise<Source> {
   if (kind === "in") {
     const m = await InboxMessage.findById(id).lean();
-    if (!m || m.purgedAt || !canSee(user, m.owner)) throw notFound("Message not found");
+    if (!m || m.purgedAt || !(await canSeeInbox(user, m))) throw notFound("Message not found");
     return {
       kind,
       lead: m.lead,
@@ -81,6 +84,7 @@ async function loadSource(user: SessionUser, kind: "in" | "out", id: string): Pr
       references: m.references ?? "",
       gmailThreadId: m.gmailThreadId ?? null,
       inboxId: m._id,
+      fromEmail: m.fromEmail,
       unread: !m.readAt,
     };
   }
@@ -187,10 +191,11 @@ export async function sendMail(user: SessionUser, b: SendInput, uploads: Upload[
 
   const files = readUploads(uploads);
 
-  // The lead this mail belongs to: the conversation's, or each new To address (added to the sender's leads).
+  // The lead this mail belongs to: the conversation's, or each To address (added to the sender's leads) for new
+  // mail and for answers to mail that wasn't from a lead.
   let leadIds: Types.ObjectId[];
   let newLeads = 0;
-  if (source) {
+  if (source?.lead) {
     leadIds = [source.lead];
   } else {
     leadIds = [];
@@ -277,6 +282,12 @@ export async function sendMail(user: SessionUser, b: SendInput, uploads: Upload[
     owner: lead.owner,
   });
   if (source?.inboxId && source.unread) await InboxMessage.updateOne({ _id: source.inboxId }, { $set: { readAt: new Date(), readBy: user.id } });
+  // Answered mail that wasn't from a lead: link it to the lead its sender now is, so the conversation shows together.
+  if (source?.inboxId && !source.lead && source.fromEmail && replying) {
+    const theirs = await Lead.findOne({ _id: { $in: leadIds }, email: source.fromEmail }).select("_id").lean();
+    if (theirs) await InboxMessage.updateOne({ _id: source.inboxId, lead: null }, { $set: { lead: theirs._id } });
+  }
+  if (b.draftId) await MailDraft.deleteOne({ _id: b.draftId, owner: user.id });
   const title = b.mode === "forward" ? "Forwarded an email" : replying ? "Replied by email" : "Email sent";
   for (const leadId of leadIds) {
     await logActivity({ lead: leadId, type: "EMAIL_SENT", title, description: subject, channel: "EMAIL", message: id, user: user.id });

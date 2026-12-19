@@ -22,6 +22,7 @@ import {
   RemoveFormatting,
   Smartphone,
   Strikethrough,
+  Type,
   Underline,
   Undo2,
   Unlink,
@@ -61,7 +62,11 @@ const asDocument = (html: string, editable = false) =>
 const SAFE_URL = /^(https?:\/\/|mailto:|tel:|\{\{)/i;
 const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-type Mode = "visual" | "html" | "preview";
+type Mode = "simple" | "visual" | "html" | "preview";
+const inFrame = (m: Mode) => m === "simple" || m === "visual";
+
+/** The few tools of the simple (Gmail-like) editor. */
+const SIMPLE_TOOLS: ToolId[] = ["bold", "italic", "underline", "insertUnorderedList", "insertOrderedList", "link", "removeFormat"];
 
 type ToolId =
   | "undo" | "redo" | "bold" | "italic" | "underline" | "strikeThrough"
@@ -98,12 +103,33 @@ const TOOLS: { icon: typeof Bold; label: string; id: ToolId }[][] = [
 
 /**
  * Email body editor: a visual (rich text) editor, a raw HTML box for pasting ready-made HTML, and a preview.
+ * With `simple`, it opens as a plain writing box with a few tools (like Gmail's), and can be switched to the
+ * full visual editor or HTML for a designed email.
  * The visual editor edits the email inside a sandboxed frame with scripts disabled, so pasted HTML can never
  * run code in the CRM; the saved HTML is also cleaned on the server.
  * To replace the content from outside (e.g. a starter layout), remount it with a new `key`.
  */
-export function EmailEditor({ value, onChange, height = 420, className }: { value: string; onChange: (html: string) => void; height?: number; className?: string }) {
-  const [mode, setMode] = useState<Mode>("visual");
+export function EmailEditor({
+  value,
+  onChange,
+  height = 420,
+  className,
+  simple = false,
+  start,
+  fill = false,
+}: {
+  value: string;
+  onChange: (html: string) => void;
+  height?: number;
+  className?: string;
+  /** Start as a simple writing box (compose window), with the full editor one click away. */
+  simple?: boolean;
+  /** Open in this mode instead (e.g. the visual editor once a designed template is loaded). */
+  start?: Mode;
+  /** The simple editor grows to fill its (flex) parent, like Gmail's compose window. */
+  fill?: boolean;
+}) {
+  const [mode, setMode] = useState<Mode>(start ?? (simple ? "simple" : "visual"));
   // The visual frame is (re)loaded from this snapshot only when entering visual mode, so typing never resets it.
   const [seed, setSeed] = useState(() => value);
   const [seedKey, setSeedKey] = useState(0);
@@ -113,7 +139,8 @@ export function EmailEditor({ value, onChange, height = 420, className }: { valu
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
 
   const switchTo = (m: Mode) => {
-    if (m === "visual" && mode !== "visual") {
+    // Entering an editable frame (or moving between the simple and full one): load it with the current text.
+    if (inFrame(m) && m !== mode) {
       full.current = isFullDocument(value);
       setSeed(value);
       setSeedKey((k) => k + 1);
@@ -192,7 +219,7 @@ export function EmailEditor({ value, onChange, height = 420, className }: { valu
   const insertVariable = (key: string) => {
     if (!key) return;
     const token = `{{${key}}}`;
-    if (mode === "visual") return exec("insertText", token);
+    if (inFrame(mode)) return exec("insertText", token);
     onChange(value + token);
   };
 
@@ -203,27 +230,76 @@ export function EmailEditor({ value, onChange, height = 420, className }: { valu
     toast.success(`Loaded ${f.name}`);
   };
 
+  const modes = (
+    <div className="inline-flex rounded-md bg-muted p-0.5 text-xs" role="tablist" aria-label="Editor">
+      {(
+        [
+          ...(simple ? ([["simple", "Simple", Type]] as const) : []),
+          ["visual", "Visual editor", PenLine],
+          ["html", "HTML", Code2],
+          ["preview", "Preview", Eye],
+        ] as const
+      ).map(([m, label, Icon]) => (
+        <button
+          key={m}
+          type="button"
+          role="tab"
+          aria-selected={mode === m}
+          onClick={() => switchTo(m)}
+          className={cn("flex items-center gap-1 rounded px-2.5 py-1 font-medium", mode === m ? "bg-white shadow-xs" : "text-muted-foreground hover:text-foreground")}
+        >
+          <Icon className="size-3.5" /> {label}
+        </button>
+      ))}
+    </div>
+  );
+  const toolButton = (id: ToolId) => {
+    const t = TOOLS.flat().find((x) => x.id === id)!;
+    return (
+      <button
+        key={t.id}
+        type="button"
+        title={t.label}
+        aria-label={t.label}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => runTool(t.id)}
+        className="rounded p-1.5 text-slate-600 hover:bg-muted hover:text-slate-900"
+      >
+        <t.icon className="size-4" />
+      </button>
+    );
+  };
+  const grow = fill && mode === "simple";
+  const editFrame = (
+    // allow-same-origin without allow-scripts: we can edit the document, nothing inside it can run.
+    <iframe
+      key={seedKey}
+      ref={frame}
+      title="Email editor"
+      sandbox="allow-same-origin"
+      srcDoc={asDocument(seed, true)}
+      onLoad={onFrameLoad}
+      className={cn("block w-full bg-white", grow && "min-h-0 flex-1")}
+      style={grow ? undefined : { height }}
+    />
+  );
+
+  if (mode === "simple") {
+    return (
+      <div className={cn("overflow-hidden bg-white", grow && "flex min-h-40 flex-col", className)}>
+        {editFrame}
+        <div className="flex flex-wrap items-center gap-0.5 border-t px-1 py-1">
+          {SIMPLE_TOOLS.map(toolButton)}
+          <span className="ml-auto">{modes}</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cn("overflow-hidden rounded-lg border bg-white", className)}>
       <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-2 py-1.5">
-        <div className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-          {(
-            [
-              ["visual", "Visual editor", PenLine],
-              ["html", "HTML", Code2],
-              ["preview", "Preview", Eye],
-            ] as const
-          ).map(([m, label, Icon]) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => switchTo(m)}
-              className={cn("flex items-center gap-1 rounded px-2.5 py-1 font-medium", mode === m ? "bg-white shadow-xs" : "text-muted-foreground hover:text-foreground")}
-            >
-              <Icon className="size-3.5" /> {label}
-            </button>
-          ))}
-        </div>
+        {modes}
         <SimpleSelect
           className="h-7 w-48 text-xs"
           aria-label="Insert a variable"
@@ -297,24 +373,11 @@ export function EmailEditor({ value, onChange, height = 420, className }: { valu
             </label>
             {TOOLS.map((group, i) => (
               <span key={i} className="flex items-center gap-0.5 border-l pl-1">
-                {group.map((t) => (
-                  <button
-                    key={t.label}
-                    type="button"
-                    title={t.label}
-                    aria-label={t.label}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => runTool(t.id)}
-                    className="rounded p-1.5 text-slate-600 hover:bg-muted hover:text-slate-900"
-                  >
-                    <t.icon className="size-4" />
-                  </button>
-                ))}
+                {group.map((t) => toolButton(t.id))}
               </span>
             ))}
           </div>
-          {/* allow-same-origin without allow-scripts: we can edit the document, nothing inside it can run. */}
-          <iframe key={seedKey} ref={frame} title="Email editor" sandbox="allow-same-origin" srcDoc={asDocument(seed, true)} onLoad={onFrameLoad} className="block w-full bg-white" style={{ height }} />
+          {editFrame}
         </>
       )}
 

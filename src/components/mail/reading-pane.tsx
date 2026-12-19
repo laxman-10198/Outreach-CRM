@@ -83,7 +83,14 @@ export function ReadingPane({
     onError: (e) => toast.error(e.message),
   });
 
-  if (isLoading || !data) return <Skeleton className="h-96" />;
+  if (isLoading || !data)
+    return (
+      <div className="space-y-3 p-4">
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-8 w-2/3" />
+        <Skeleton className="h-64" />
+      </div>
+    );
   const m = data.message;
   const thread = data.thread.length ? data.thread : [];
   const current = thread.find((t) => t.id === m.id && t.kind === m.kind) ?? {
@@ -113,59 +120,54 @@ export function ReadingPane({
     });
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-xl border bg-card shadow-xs">
-        <header className="flex flex-wrap items-start gap-2 border-b px-4 py-3">
-          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back" className="lg:hidden">
+    <div>
+      <div>
+        {/* Toolbar, like Gmail's above an open email */}
+        <div className="flex min-h-12 items-center gap-0.5 border-b px-2">
+          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to list" title="Back">
             <ArrowLeft />
           </Button>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold break-words text-slate-900">{m.subject || "(no subject)"}</h2>
-            {data.lead && <p className="text-xs text-muted-foreground">Conversation with {data.lead.name}</p>}
-          </div>
-          <div className="flex items-center gap-0.5">
-            {data.lead && (
-              <Link href={`/leads/${data.lead.id}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "mr-1")}>
-                <UserRound /> <span className="max-w-32 truncate">{data.lead.name}</span>
-              </Link>
-            )}
-            {kind === "in" && !m.trashed && (
-              <>
-                <Button variant="ghost" size="icon-sm" title={m.starred ? "Unstar" : "Star"} aria-label={m.starred ? "Unstar" : "Star"} onClick={() => patch.mutate({ starred: !m.starred })}>
-                  <Star className={cn(m.starred && "fill-amber-400 text-amber-500")} />
-                </Button>
-                <Button variant="ghost" size="icon-sm" title="Mark as unread" aria-label="Mark as unread" onClick={() => patch.mutate({ read: false })}>
-                  <MailOpen />
-                </Button>
-              </>
-            )}
-            {m.trashed ? (
-              <>
-                <Button variant="ghost" size="sm" onClick={() => patch.mutate({ restore: true })}>
-                  <Undo2 /> Restore
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-rose-600"
-                  onClick={() => confirm("Delete this email forever? This can't be undone.") && remove.mutate(true)}
-                >
-                  <Trash2 /> Delete forever
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Delete"
-                aria-label="Delete"
-                disabled={remove.isPending}
-                onClick={() => (kind === "out" ? confirm("Remove this email from Sent? It stays on the lead's history.") && remove.mutate(false) : remove.mutate(false))}
-              >
-                <Trash2 className="text-rose-600" />
+          <span className="mx-1 h-5 w-px bg-border" />
+          {m.trashed ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => patch.mutate({ restore: true })}>
+                <Undo2 /> Restore
               </Button>
-            )}
-          </div>
+              <Button variant="ghost" size="sm" className="text-rose-600" onClick={() => confirm("Delete this email forever? This can't be undone.") && remove.mutate(true)}>
+                <Trash2 /> Delete forever
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={kind === "out" ? "Remove from Sent" : "Delete"}
+              aria-label="Delete"
+              disabled={remove.isPending}
+              onClick={() => (kind === "out" ? confirm("Remove this email from Sent? It stays on the lead's history.") && remove.mutate(false) : remove.mutate(false))}
+            >
+              <Trash2 />
+            </Button>
+          )}
+          {kind === "in" && !m.trashed && (
+            <>
+              <Button variant="ghost" size="icon-sm" title="Mark as unread" aria-label="Mark as unread" onClick={() => patch.mutate({ read: false })}>
+                <MailOpen />
+              </Button>
+              <Button variant="ghost" size="icon-sm" title={m.starred ? "Unstar" : "Star"} aria-label={m.starred ? "Unstar" : "Star"} onClick={() => patch.mutate({ starred: !m.starred })}>
+                <Star className={cn(m.starred && "fill-amber-400 text-amber-500")} />
+              </Button>
+            </>
+          )}
+          {data.lead && (
+            <Link href={`/leads/${data.lead.id}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-auto")}>
+              <UserRound /> <span className="max-w-40 truncate">{data.lead.name}</span>
+            </Link>
+          )}
+        </div>
+        <header className="px-4 pt-4 pb-2 sm:pl-16">
+          <h2 className="text-xl font-normal break-words text-slate-900 sm:text-[22px]">{m.subject || "(no subject)"}</h2>
+          {data.lead && <p className="mt-0.5 text-xs text-muted-foreground">Conversation with {data.lead.name}</p>}
         </header>
 
         <ul className="divide-y">

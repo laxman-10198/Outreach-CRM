@@ -152,7 +152,7 @@ export type EmailAccountRow = {
   lastError?: string;
   sentToday?: number;
   /** Reading lead replies into the Inbox. */
-  inbox?: { enabled?: boolean; lastSyncAt?: string; error?: string };
+  inbox?: { enabled?: boolean; scope?: "ALL" | "LEADS"; lastSyncAt?: string; error?: string };
   /** Added by a Super Admin (shared with users on "Super Admin's keys"). */
   shared?: boolean;
   mine?: boolean;
