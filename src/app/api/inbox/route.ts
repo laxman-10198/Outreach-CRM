@@ -103,7 +103,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   }
 
   // Mailboxes this user can send from / read replies from, with their sync status.
-  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type inbox").sort({ createdAt: 1 }).lean();
+  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type displayName replyTo status lastError dailyLimit inbox").sort({ createdAt: 1 }).lean();
 
   return {
     folder,
@@ -118,6 +118,11 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       id: String(m._id),
       email: m.email,
       type: m.type,
+      displayName: m.displayName ?? null,
+      replyTo: m.replyTo ?? null,
+      connected: m.status !== "ERROR",
+      sendError: m.lastError ?? null,
+      dailyLimit: m.dailyLimit ?? null,
       enabled: m.inbox?.enabled !== false,
       lastSyncAt: m.inbox?.lastSyncAt ?? null,
       error: m.inbox?.error ?? null,

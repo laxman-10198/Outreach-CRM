@@ -19,7 +19,16 @@ export type MailRow = {
   attachments: number;
 };
 
-export type Mailbox = { id: string; email: string; type: "GMAIL" | "SMTP"; enabled: boolean; lastSyncAt: string | null; error: string | null };
+export type Mailbox = {
+  id: string;
+  email: string;
+  type: "GMAIL" | "SMTP";
+  displayName?: string | null;
+  replyTo?: string | null;
+  connected?: boolean;
+  sendError?: string | null;
+  dailyLimit?: number | null;
+  enabled: boolean; lastSyncAt: string | null; error: string | null };
 
 export type MailList = {
   folder: Folder;

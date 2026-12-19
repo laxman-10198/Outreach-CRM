@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { ComposeWindow } from "@/components/mail/compose-window";
+import { MailboxProfile } from "@/components/mail/mailbox-profile";
 import { ReadingPane } from "@/components/mail/reading-pane";
 import type { ComposeRequest, Folder, MailKind, MailList, MailRow } from "@/components/mail/types";
 import { Button } from "@/components/ui/button";
@@ -168,9 +169,12 @@ export function InboxView() {
         title="Inbox"
         description="Write, reply, reply all and forward from your company mailboxes. Replies from your leads arrive here; other mail in your mailboxes is never brought in."
         actions={
-          <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
-            <RefreshCw className={cn(sync.isPending && "animate-spin")} /> Check now
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
+              <RefreshCw className={cn(sync.isPending && "animate-spin")} /> Check now
+            </Button>
+            {data && <MailboxProfile mailboxes={data.mailboxes} current={account} />}
+          </>
         }
       />
 
