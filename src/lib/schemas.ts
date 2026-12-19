@@ -376,8 +376,32 @@ export const verifyPaymentSchema = z.object({
 });
 
 // ─── Inbox (lead replies) ──────────────────────────────────────────────────
-export const inboxReplySchema = z.object({
-  body: z.string().trim().min(1, "Write a message").max(20_000),
+export const inboxUpdateSchema = z
+  .object({ read: z.boolean().optional(), starred: z.boolean().optional(), restore: z.literal(true).optional() })
+  .refine((v) => v.read !== undefined || v.starred !== undefined || v.restore, "Nothing to change");
+
+export const INBOX_FOLDERS = ["inbox", "starred", "sent", "trash"] as const;
+
+export const inboxBulkSchema = z.object({
+  kind: z.enum(["in", "out"]).default("in"),
+  ids: z.array(objectId).min(1).max(100),
+  action: z.enum(["read", "unread", "star", "unstar", "trash", "restore", "delete_forever"]),
 });
 
-export const inboxUpdateSchema = z.object({ read: z.boolean() });
+const addressList = z.array(z.string().trim().max(320)).max(50).default([]);
+
+/** Inbox mail: a new email, a reply / reply-all / forward of a received (in) or sent (out) one. */
+export const inboxSendSchema = z
+  .object({
+    mode: z.enum(["new", "reply", "reply_all", "forward"]),
+    sourceKind: z.enum(["in", "out"]).optional(),
+    sourceId: objectId.optional(),
+    accountId: objectId.optional(),
+    to: addressList,
+    cc: addressList,
+    bcc: addressList,
+    subject: z.string().trim().max(500).default(""),
+    html: z.string().max(500_000).default(""),
+  })
+  .refine((v) => v.mode === "new" || (v.sourceKind && v.sourceId), { message: "Pick the message to reply to", path: ["sourceId"] })
+  .refine((v) => v.mode === "reply" || v.mode === "reply_all" || v.accountId, { message: "Pick the account to send from", path: ["accountId"] });

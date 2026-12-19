@@ -89,6 +89,14 @@ employee gets a notification. A lead is skipped if the employee already has a le
 Statuses: New, Contacted, Interested, Follow-up, Meeting scheduled, Converted, Not interested, Invalid, Do not contact.
 Template variables include `{{name}}`, `{{company}}`, `{{city}}` and `{{employee_name}}` (the lead owner).
 
+## Email Inbox (Gmail-style)
+
+- **Folders:** Inbox (lead replies read from the company mailboxes), Starred, Sent (everything emailed to your leads, campaigns included) and Trash. Search, unread filter, per-mailbox filter, and bulk select (mark read / unread, star, delete, restore, delete forever).
+- **Compose:** a docked "New message" window (minimise / full screen) with From, To / Cc / Bcc (with suggestions from your leads), subject, templates, the visual / HTML editor and attachments (up to 10 files, 8 MB in total; program and script files are blocked). Each To address is matched to a lead or added as one, so replies come back to the Inbox.
+- **Reply, Reply all, Forward** inside the conversation. Replies go out from the mailbox the conversation is on, in the same thread (`In-Reply-To` / `References`, and the Gmail thread id); the original is quoted below. Reply all copies everyone on the original except your own mailbox.
+- **Safety:** unsubscribed and do-not-contact addresses are refused; HTML is sanitised; received mail is shown in a sandboxed frame; sending counts against the mailbox's daily limit.
+- **Delete** moves the email to Trash (and to the mailbox's Trash). Restore brings it back (Gmail mailboxes also restore it in Gmail). Delete forever removes the content; a trace is kept so the next mailbox check doesn't bring it back. Removing mail from Sent hides it there only; the lead's history keeps it.
+
 ## Templates and manual messages
 
 - **Team vs personal templates.** Templates a Company Admin creates are team templates (everyone in the company can use them). An employee with the *templates* feature creates personal templates: only they and their Company Admin see them. The admin can share a personal template with the team (share button on the card) or take it back.
@@ -108,6 +116,11 @@ All under the session cookie; responses are JSON; errors are `{ error }` with a 
 | `GET /api/whatsapp/media/:messageId[?download=1]` | can see chat | Stream an attachment from Meta |
 | `PUT /api/whatsapp-accounts/:id/assign` `{ userId \| null }` | Company Admin | Assign a number to an employee |
 | `POST /api/leads/assign` `{ ids, userIds, mode: "single" \| "round_robin" }` | Company Admin | Assign / reassign leads |
+| `GET /api/inbox?folder=inbox\|starred\|sent\|trash&q&unread=1&account&page` | `email` feature | Inbox folders |
+| `POST /api/inbox/send` (JSON, or multipart `payload` + `files`) `{ mode: "new"\|"reply"\|"reply_all"\|"forward", sourceKind?, sourceId?, accountId?, to, cc, bcc, subject, html }` | `email` feature | Send mail from the Inbox |
+| `PATCH /api/inbox/:id` `{ read?, starred?, restore? }` · `DELETE /api/inbox/:id[?forever=1]` | `email` feature | Read / star / trash / restore / delete forever |
+| `GET`, `DELETE /api/inbox/sent/:id` | `email` feature | Read a sent email · remove it from Sent |
+| `POST /api/inbox/bulk` `{ kind, ids, action }` | `email` feature | Bulk actions |
 | `POST /api/messages/manual` `{ channel, to, name?, accountId, templateId? , text? \| subject + html?, scheduledAt? }` | Company Admin, employees with email / whatsapp | Send to a typed-in email or number (adds or matches the lead) |
 | `PATCH /api/templates/:id` `{ shared: boolean }` | Company Admin | Share an employee's template with the team, or make it personal again |
 | `POST /api/leads/bulk` `{ ids, action: "tag", tags }` | `leads` feature | Bulk tagging |

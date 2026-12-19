@@ -5,89 +5,86 @@ import { audit } from "@/server/lib/audit";
 import { notFound } from "@/server/lib/errors";
 import { canSee } from "@/server/lib/scope";
 import type { SessionUser } from "@/server/lib/auth";
-import { CampaignMessage, EmailAccount, InboxMessage, Lead } from "@/server/models";
+import { EmailAccount, InboxMessage, Lead } from "@/server/models";
 import { trashInMailbox } from "@/server/services/inbox.service";
+import { leadThread, restoreInMailbox } from "@/server/services/mailbox.service";
 
 async function load(user: SessionUser, id: string) {
   if (!/^[a-f\d]{24}$/i.test(id)) throw notFound("Message not found");
   const msg = await InboxMessage.findById(id).lean();
-  if (!msg || msg.deletedAt || !canSee(user, msg.owner)) throw notFound("Message not found");
+  if (!msg || msg.purgedAt || !canSee(user, msg.owner)) throw notFound("Message not found");
   return msg;
 }
 
-/** One reply, plus the whole email conversation with that lead (sent and received), oldest first. */
+/** One received email, plus the whole email conversation with that lead (sent and received), oldest first. */
 export const GET = authed<{ id: string }>({ feature: "email" }, async ({ user, params }) => {
   const msg = await load(user, params.id);
   if (!msg.readAt) await InboxMessage.updateOne({ _id: msg._id }, { $set: { readAt: new Date(), readBy: user.id } });
 
-  const [lead, account, canReply, sent, received] = await Promise.all([
+  const [lead, account, canSend, thread] = await Promise.all([
     Lead.findById(msg.lead).select("name email status").lean(),
     EmailAccount.findById(msg.emailAccount).select("email displayName").lean(),
     EmailAccount.exists({ _id: msg.emailAccount, active: true, ...(await accountFilter(user)) }),
-    CampaignMessage.find({ lead: msg.lead, channel: "EMAIL", sentAt: { $ne: null } })
-      .select("subject text html sentAt to kind campaign emailAccount")
-      .sort({ sentAt: -1 })
-      .limit(30)
-      .lean(),
-    InboxMessage.find({ lead: msg.lead, deletedAt: null }).select("subject text fromEmail fromName receivedAt").sort({ receivedAt: -1 }).limit(30).lean(),
+    leadThread(msg.lead),
   ]);
-  const senders = new Map(
-    (await EmailAccount.find({ _id: { $in: sent.map((s) => s.emailAccount) } }).select("email").lean()).map((a) => [String(a._id), a.email]),
-  );
-
-  const thread = [
-    ...sent.map((s) => ({
-      id: String(s._id),
-      direction: "out" as const,
-      at: s.sentAt,
-      subject: s.subject ?? "",
-      text: s.text ?? (s.html ? s.html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 4000) : ""),
-      from: senders.get(String(s.emailAccount)) ?? "",
-      campaign: Boolean(s.campaign),
-    })),
-    ...received.map((r) => ({
-      id: String(r._id),
-      direction: "in" as const,
-      at: r.receivedAt,
-      subject: r.subject ?? "",
-      text: r.text ?? "",
-      from: r.fromName ? `${r.fromName} <${r.fromEmail}>` : r.fromEmail,
-      campaign: false,
-    })),
-  ].sort((a, b) => new Date(a.at ?? 0).getTime() - new Date(b.at ?? 0).getTime());
 
   return {
     message: {
       id: String(msg._id),
+      kind: "in" as const,
+      from: msg.fromName ? `${msg.fromName} <${msg.fromEmail}>` : msg.fromEmail,
       fromEmail: msg.fromEmail,
       fromName: msg.fromName ?? null,
-      to: msg.to ?? account?.email ?? "",
+      to: msg.toList?.length ? msg.toList : [msg.to ?? account?.email ?? ""].filter(Boolean),
+      cc: msg.cc ?? [],
       subject: msg.subject ?? "",
       text: msg.text ?? "",
       html: msg.html ?? null,
-      receivedAt: msg.receivedAt,
+      at: msg.receivedAt,
       attachments: msg.attachments ?? [],
+      starred: Boolean(msg.starredAt),
+      trashed: Boolean(msg.deletedAt),
     },
     lead: lead ? { id: String(lead._id), name: lead.name, email: lead.email ?? null, status: lead.status } : null,
     account: account ? { id: String(account._id), email: account.email } : null,
-    canReply: Boolean(canReply) && lead?.status !== "DO_NOT_CONTACT",
+    canReply: Boolean(canSend) && lead?.status !== "DO_NOT_CONTACT",
     thread,
   };
 });
 
-/** Mark read / unread. */
-export const PATCH = authed<{ id: string }>({ feature: "email" }, async ({ req, user, params }) => {
-  const { read } = await parseBody(req, inboxUpdateSchema);
+/** Mark read / unread, star / unstar, or take it out of the Trash. */
+export const PATCH = authed<{ id: string }>({ feature: "email" }, async ({ user, params, req }) => {
+  const b = await parseBody(req, inboxUpdateSchema);
   const msg = await load(user, params.id);
-  await InboxMessage.updateOne({ _id: msg._id }, read ? { $set: { readAt: new Date(), readBy: user.id } } : { $unset: { readAt: 1, readBy: 1 } });
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, 1> = {};
+  if (b.read === true) Object.assign(set, { readAt: new Date(), readBy: user.id });
+  if (b.read === false) Object.assign(unset, { readAt: 1, readBy: 1 });
+  if (b.starred === true) set.starredAt = new Date();
+  if (b.starred === false) unset.starredAt = 1;
+  if (b.restore) Object.assign(unset, { deletedAt: 1, deletedBy: 1 });
+  await InboxMessage.updateOne({ _id: msg._id }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) });
+  if (b.restore && msg.deletedAt) await restoreInMailbox(msg);
   return { ok: true };
 });
 
-/** Removes the reply from the CRM Inbox and moves it to the mailbox's Trash. */
+/**
+ * Delete: moves it to the Trash (and the mailbox's Trash). From the Trash (?forever=1): gone for good.
+ * A trace is kept so the next mailbox check doesn't bring it back.
+ */
 export const DELETE = authed<{ id: string }>({ feature: "email" }, async ({ req, user, params }) => {
   const msg = await load(user, params.id);
+  const forever = new URL(req.url).searchParams.get("forever") === "1";
+  if (forever) {
+    await InboxMessage.updateOne(
+      { _id: msg._id },
+      { $set: { purgedAt: new Date(), deletedAt: msg.deletedAt ?? new Date(), deletedBy: user.id }, $unset: { html: 1, text: 1, snippet: 1, attachments: 1 } },
+    );
+    await audit(req, user.id, "inbox.purge", "inboxMessage", String(msg._id), { from: msg.fromEmail });
+    return { ok: true, mailbox: false };
+  }
   await InboxMessage.updateOne({ _id: msg._id }, { $set: { deletedAt: new Date(), deletedBy: user.id } });
-  const mailbox = await trashInMailbox(msg);
+  const mailbox = msg.deletedAt ? false : await trashInMailbox(msg);
   await audit(req, user.id, "inbox.delete", "inboxMessage", String(msg._id), { from: msg.fromEmail, mailbox });
   return { ok: true, mailbox };
 });

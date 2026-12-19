@@ -3,51 +3,78 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { format, formatDistanceToNow } from "date-fns";
-import { AlertCircle, ArrowLeft, Inbox, Loader2, Mail, MailOpen, Paperclip, RefreshCw, Reply, Search, Send, Trash2, UserRound } from "lucide-react";
+import { format, formatDistanceToNow, isThisYear, isToday } from "date-fns";
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Inbox,
+  Mail,
+  MailCheck,
+  MailOpen,
+  Paperclip,
+  Pencil,
+  RefreshCw,
+  Search,
+  Send,
+  Star,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/page-header";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { SimpleSelect } from "@/components/common/simple-select";
+import { ComposeWindow } from "@/components/mail/compose-window";
+import { ReadingPane } from "@/components/mail/reading-pane";
+import type { ComposeRequest, Folder, MailKind, MailList, MailRow } from "@/components/mail/types";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
+import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
-type Row = {
-  id: string;
-  leadId: string;
-  leadName: string | null;
-  account: string | null;
-  fromEmail: string;
-  fromName: string | null;
-  subject: string;
-  snippet: string;
-  receivedAt: string;
-  read: boolean;
-  attachments: number;
+const FOLDERS: { id: Folder; label: string; icon: typeof Inbox }[] = [
+  { id: "inbox", label: "Inbox", icon: Inbox },
+  { id: "starred", label: "Starred", icon: Star },
+  { id: "sent", label: "Sent", icon: Send },
+  { id: "trash", label: "Trash", icon: Trash2 },
+];
+
+const EMPTY: Record<Folder, string> = {
+  inbox: "No replies yet. When a lead answers one of your emails, it shows up here.",
+  starred: "No starred emails. Star the ones you want to find quickly.",
+  sent: "Nothing sent yet. Click Compose to write your first email.",
+  trash: "Trash is empty.",
 };
-type Mailbox = { id: string; email: string; type: "GMAIL" | "SMTP"; enabled: boolean; lastSyncAt: string | null; error: string | null };
-type ListResponse = { items: Row[]; total: number; unread: number; page: number; pageSize: number; mailboxes: Mailbox[] };
-type ThreadItem = { id: string; direction: "in" | "out"; at: string; subject: string; text: string; from: string; campaign: boolean };
-type Detail = {
-  message: { id: string; fromEmail: string; fromName: string | null; to: string; subject: string; text: string; html: string | null; receivedAt: string; attachments: { name: string; size: number }[] };
-  lead: { id: string; name: string; email: string | null; status: string } | null;
-  account: { id: string; email: string } | null;
-  canReply: boolean;
-  thread: ThreadItem[];
+
+const listTime = (d: string) => {
+  const t = new Date(d);
+  return isToday(t) ? format(t, "h:mm a") : isThisYear(t) ? format(t, "d MMM") : format(t, "d MMM yy");
 };
+
+type Bulk = "read" | "unread" | "star" | "unstar" | "trash" | "restore" | "delete_forever";
 
 export function InboxView() {
   const qc = useQueryClient();
-  const [filter, setFilter] = useState<"all" | "unread">("all");
+  const { me } = useMe();
+  const [folder, setFolder] = useState<Folder>("inbox");
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [q, setQ] = useState("");
+  const [account, setAccount] = useState("");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ id: string; kind: MailKind } | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [compose, setCompose] = useState<(ComposeRequest & { key: number }) | null>(null);
+  const canCompose = me?.role !== "SUPER_ADMIN";
 
+  const params = new URLSearchParams({ folder, page: String(page), q });
+  if (unreadOnly && folder !== "sent") params.set("unread", "1");
+  if (account) params.set("account", account);
   const list = useQuery({
-    queryKey: ["inbox", filter, q, page],
-    queryFn: () => api.get<ListResponse>(`/api/inbox?filter=${filter}&page=${page}&q=${encodeURIComponent(q)}`),
+    queryKey: ["inbox", folder, unreadOnly, q, account, page],
+    queryFn: () => api.get<MailList>(`/api/inbox?${params}`),
     refetchInterval: 60_000,
   });
   const refresh = () => {
@@ -59,22 +86,87 @@ export function InboxView() {
     onSuccess: (r) => {
       if (!r.queued) return toast.info("No mailboxes to check. Connect a sender under Email first.");
       toast.success("Checking your mailboxes for new replies…");
-      // The worker reads the mailboxes in the background; look again shortly.
       setTimeout(refresh, 8000);
       setTimeout(refresh, 20000);
     },
     onError: (e) => toast.error(e.message),
   });
+  const bulk = useMutation({
+    mutationFn: (action: Bulk) => api.post<{ count: number }>("/api/inbox/bulk", { kind: folder === "sent" ? "out" : "in", ids: [...checked], action }),
+    onSuccess: (r, action) => {
+      const n = r.count;
+      const msg: Record<Bulk, string> = {
+        read: `${n} marked as read`,
+        unread: `${n} marked as unread`,
+        star: `${n} starred`,
+        unstar: `${n} unstarred`,
+        trash: folder === "sent" ? `${n} removed from Sent` : `${n} moved to Trash`,
+        restore: `${n} moved back to the Inbox`,
+        delete_forever: `${n} deleted forever`,
+      };
+      toast.success(msg[action]);
+      if (selected && checked.has(selected.id) && ["trash", "restore", "delete_forever"].includes(action)) setSelected(null);
+      setChecked(new Set());
+      refresh();
+      qc.invalidateQueries({ queryKey: ["inbox-message"] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const star = useMutation({
+    mutationFn: (r: MailRow) => api.patch(`/api/inbox/${r.id}`, { starred: !r.starred }),
+    onSuccess: () => (refresh(), qc.invalidateQueries({ queryKey: ["inbox-message"] })),
+    onError: (e) => toast.error(e.message),
+  });
 
   const data = list.data;
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const items = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const pageSize = data?.pageSize ?? 30;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const problems = data?.mailboxes.filter((m) => m.enabled && m.error) ?? [];
+  const allChecked = items.length > 0 && items.every((r) => checked.has(r.id));
+  const counts = data?.counts;
+
+  const go = (f: Folder) => {
+    setFolder(f);
+    setPage(1);
+    setChecked(new Set());
+    setSelected(null);
+    setUnreadOnly(false);
+  };
+  const openCompose = (req: ComposeRequest) => {
+    if (compose && !confirm("Discard the email you're writing?")) return;
+    setCompose({ ...req, key: Date.now() });
+  };
+
+  const folderNav = (
+    <nav className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+      {FOLDERS.map((f) => {
+        const count = f.id === "inbox" ? counts?.unread : f.id === "starred" ? counts?.starred : f.id === "trash" ? counts?.trash : undefined;
+        return (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => go(f.id)}
+            className={cn(
+              "flex shrink-0 items-center gap-3 rounded-full px-4 py-2 text-sm transition-colors lg:rounded-l-none lg:rounded-r-full lg:pl-5",
+              folder === f.id ? "bg-primary/10 font-semibold text-primary" : "text-slate-700 hover:bg-muted",
+            )}
+          >
+            <f.icon className={cn("size-4", f.id === "starred" && folder === f.id && "fill-current")} />
+            <span className="flex-1 text-left">{f.label}</span>
+            {!!count && <span className={cn("text-xs", f.id === "inbox" ? "font-semibold" : "text-muted-foreground")}>{count}</span>}
+          </button>
+        );
+      })}
+    </nav>
+  );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
         title="Inbox"
-        description="Replies from your leads to the emails and campaigns you sent. Answer them here, from the same mailbox and in the same thread. Other mail in your mailboxes is never brought in."
+        description="Write, reply, reply all and forward from your company mailboxes. Replies from your leads arrive here; other mail in your mailboxes is never brought in."
         actions={
           <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending}>
             <RefreshCw className={cn(sync.isPending && "animate-spin")} /> Check now
@@ -94,89 +186,187 @@ export function InboxView() {
         </div>
       ))}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(320px,420px)_1fr]">
+      <div className="grid items-start gap-4 lg:grid-cols-[200px_minmax(320px,420px)_1fr]">
+        {/* Folders */}
+        <aside className="space-y-3 lg:sticky lg:top-4">
+          {canCompose && (
+            <Button size="lg" className="h-12 rounded-2xl px-6 shadow-sm" onClick={() => openCompose({ mode: "new" })}>
+              <Pencil /> Compose
+            </Button>
+          )}
+          {folderNav}
+          {data && data.mailboxes.length > 1 && (
+            <SimpleSelect
+              value={account}
+              onChange={(v) => (setAccount(v === "all" ? "" : v), setPage(1))}
+              placeholder="All mailboxes"
+              className="w-full text-xs"
+              options={[{ value: "all", label: "All mailboxes" }, ...data.mailboxes.map((m) => ({ value: m.id, label: m.email }))]}
+            />
+          )}
+        </aside>
+
         {/* List */}
-        <section className={cn("rounded-xl border bg-card shadow-xs", selected && "hidden lg:block")}>
-          <div className="space-y-3 border-b p-3">
-            <div className="flex gap-1 rounded-lg bg-muted p-1 text-sm">
-              {(["all", "unread"] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => (setFilter(f), setPage(1))}
-                  className={cn("flex-1 rounded-md px-3 py-1.5 font-medium", filter === f ? "bg-white shadow-xs" : "text-muted-foreground")}
-                >
-                  {f === "all" ? "All" : `Unread${data?.unread ? ` (${data.unread})` : ""}`}
-                </button>
-              ))}
-            </div>
+        <section className={cn("min-w-0 rounded-xl border bg-card shadow-xs", selected && "hidden lg:block")}>
+          <div className="space-y-2 border-b p-3">
             <div className="relative">
               <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input className="pl-9" placeholder="Search name, email or subject" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} />
+              <Input className="rounded-full pl-9" placeholder="Search mail" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} />
+            </div>
+            <div className="flex min-h-8 items-center gap-1">
+              <Checkbox
+                checked={allChecked}
+                onCheckedChange={(v) => setChecked(v ? new Set(items.map((r) => r.id)) : new Set())}
+                aria-label="Select all on this page"
+                className="mr-2 ml-1"
+                disabled={!items.length}
+              />
+              {checked.size > 0 ? (
+                <>
+                  <span className="mr-1 text-xs text-muted-foreground">{checked.size} selected</span>
+                  {folder === "trash" ? (
+                    <>
+                      <Button variant="ghost" size="icon-sm" title="Restore" aria-label="Restore" onClick={() => bulk.mutate("restore")}>
+                        <Undo2 />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="Delete forever"
+                        aria-label="Delete forever"
+                        onClick={() => confirm(`Delete ${checked.size} email(s) forever? This can't be undone.`) && bulk.mutate("delete_forever")}
+                      >
+                        <Trash2 className="text-rose-600" />
+                      </Button>
+                    </>
+                  ) : folder === "sent" ? (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title="Remove from Sent"
+                      aria-label="Remove from Sent"
+                      onClick={() => confirm(`Remove ${checked.size} email(s) from Sent? They stay on the leads' history.`) && bulk.mutate("trash")}
+                    >
+                      <Trash2 className="text-rose-600" />
+                    </Button>
+                  ) : (
+                    <>
+                      <Button variant="ghost" size="icon-sm" title="Mark as read" aria-label="Mark as read" onClick={() => bulk.mutate("read")}>
+                        <MailCheck />
+                      </Button>
+                      <Button variant="ghost" size="icon-sm" title="Mark as unread" aria-label="Mark as unread" onClick={() => bulk.mutate("unread")}>
+                        <MailOpen />
+                      </Button>
+                      <Button variant="ghost" size="icon-sm" title="Star" aria-label="Star" onClick={() => bulk.mutate("star")}>
+                        <Star />
+                      </Button>
+                      <Button variant="ghost" size="icon-sm" title="Delete" aria-label="Delete" onClick={() => bulk.mutate("trash")}>
+                        <Trash2 className="text-rose-600" />
+                      </Button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Button variant="ghost" size="icon-sm" title="Refresh" aria-label="Refresh" onClick={refresh}>
+                    <RefreshCw className={cn(list.isFetching && "animate-spin")} />
+                  </Button>
+                  {(folder === "inbox" || folder === "starred") && (
+                    <button
+                      type="button"
+                      onClick={() => (setUnreadOnly((u) => !u), setPage(1))}
+                      className={cn("rounded-full border px-2.5 py-0.5 text-xs", unreadOnly ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted")}
+                    >
+                      Unread
+                    </button>
+                  )}
+                </>
+              )}
+              <span className="ml-auto flex items-center gap-0.5 text-xs text-muted-foreground">
+                {total > 0 && `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total}`}
+                <Button variant="ghost" size="icon-xs" aria-label="Newer" disabled={page <= 1} onClick={() => (setPage((p) => p - 1), setChecked(new Set()))}>
+                  <ChevronLeft />
+                </Button>
+                <Button variant="ghost" size="icon-xs" aria-label="Older" disabled={page >= pages} onClick={() => (setPage((p) => p + 1), setChecked(new Set()))}>
+                  <ChevronRight />
+                </Button>
+              </span>
             </div>
           </div>
 
           {list.isLoading ? (
             <div className="space-y-2 p-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-16" />
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-14" />
               ))}
             </div>
-          ) : !data?.items.length ? (
+          ) : !items.length ? (
             <div className="px-6 py-14 text-center text-sm text-muted-foreground">
-              <Inbox className="mx-auto mb-3 size-10 text-slate-300" />
-              {q || filter === "unread" ? "Nothing matches." : "No replies yet. When a lead answers one of your emails, it shows up here."}
-              {!q && filter === "all" && data?.mailboxes.length === 0 && (
+              <Mail className="mx-auto mb-3 size-10 text-slate-300" />
+              {q || unreadOnly ? "Nothing matches." : EMPTY[folder]}
+              {!q && folder === "inbox" && data?.mailboxes.length === 0 && (
                 <p className="mt-2">
                   <Link href="/email" className="text-primary underline">
-                    Connect a sender
+                    Connect a mailbox
                   </Link>{" "}
                   to start.
                 </p>
               )}
             </div>
           ) : (
-            <ul className="max-h-[70vh] divide-y overflow-y-auto">
-              {data.items.map((r) => (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelected(r.id)}
-                    className={cn("block w-full px-4 py-3 text-left transition-colors hover:bg-muted/50", selected === r.id && "bg-primary/5")}
+            <ul className="max-h-[72vh] divide-y overflow-y-auto">
+              {items.map((r) => {
+                const isSel = selected?.id === r.id;
+                return (
+                  <li
+                    key={r.id}
+                    className={cn(
+                      "group flex items-start gap-2 px-3 py-2.5 transition-colors hover:bg-muted/50",
+                      isSel ? "bg-primary/5" : !r.read && "bg-sky-50/40",
+                      checked.has(r.id) && "bg-amber-50/60",
+                    )}
                   >
-                    <div className="flex items-center gap-2">
-                      {!r.read && <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" />}
-                      <span className={cn("min-w-0 flex-1 truncate text-sm", r.read ? "text-slate-700" : "font-semibold text-slate-900")}>
-                        {r.leadName ?? r.fromName ?? r.fromEmail}
-                      </span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{formatDistanceToNow(new Date(r.receivedAt), { addSuffix: true })}</span>
+                    <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                      <Checkbox
+                        checked={checked.has(r.id)}
+                        onCheckedChange={(v) =>
+                          setChecked((s) => {
+                            const n = new Set(s);
+                            if (v) n.add(r.id);
+                            else n.delete(r.id);
+                            return n;
+                          })
+                        }
+                        aria-label="Select"
+                      />
+                      {r.kind === "in" && folder !== "trash" && (
+                        <button type="button" aria-label={r.starred ? "Unstar" : "Star"} onClick={() => star.mutate(r)} className="text-slate-400 hover:text-amber-500">
+                          <Star className={cn("size-4", r.starred && "fill-amber-400 text-amber-500")} />
+                        </button>
+                      )}
                     </div>
-                    <p className={cn("truncate text-sm", r.read ? "text-slate-600" : "font-medium text-slate-800")}>{r.subject || "(no subject)"}</p>
-                    <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-                      {r.attachments > 0 && <Paperclip className="size-3 shrink-0" />}
-                      {r.snippet}
-                    </p>
-                  </button>
-                </li>
-              ))}
+                    <button type="button" onClick={() => setSelected({ id: r.id, kind: r.kind })} className="min-w-0 flex-1 text-left">
+                      <div className="flex items-center gap-2">
+                        <span className={cn("min-w-0 flex-1 truncate text-sm", r.read ? "text-slate-700" : "font-semibold text-slate-900")}>
+                          {folder === "sent" ? `To: ${r.name}` : r.name}
+                        </span>
+                        {r.attachments > 0 && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />}
+                        <span className={cn("shrink-0 text-xs", r.read ? "text-muted-foreground" : "font-semibold text-slate-900")}>{listTime(r.at)}</span>
+                      </div>
+                      <p className={cn("truncate text-sm", r.read ? "text-slate-600" : "font-medium text-slate-900")}>
+                        {r.campaign && <span className="mr-1 rounded bg-violet-50 px-1 text-[10px] font-medium text-violet-700">Campaign</span>}
+                        {r.subject || "(no subject)"}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">{r.snippet}</p>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-          )}
-          {pages > 1 && (
-            <div className="flex items-center justify-between border-t px-3 py-2 text-sm">
-              <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                Previous
-              </Button>
-              <span className="text-muted-foreground">
-                {page} / {pages}
-              </span>
-              <Button variant="ghost" size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
-                Next
-              </Button>
-            </div>
           )}
           {data && data.mailboxes.length > 0 && (
             <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-              Checked every few minutes ·{" "}
+              Replies checked every few minutes ·{" "}
               {data.mailboxes
                 .filter((m) => m.enabled)
                 .map((m) => `${m.email}${m.lastSyncAt ? ` (${formatDistanceToNow(new Date(m.lastSyncAt), { addSuffix: true })})` : " (not checked yet)"}`)
@@ -185,186 +375,25 @@ export function InboxView() {
           )}
         </section>
 
-        {/* Conversation */}
+        {/* Reading pane */}
         <section className={cn("min-w-0", !selected && "hidden lg:block")}>
           {selected ? (
-            <Conversation key={selected} id={selected} onBack={() => setSelected(null)} onChanged={refresh} />
+            <ReadingPane key={`${selected.kind}:${selected.id}`} id={selected.id} kind={selected.kind} onBack={() => setSelected(null)} onChanged={refresh} />
           ) : (
-            <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-dashed text-sm text-muted-foreground">
-              <Mail className="mb-2 size-8 text-slate-300" />
-              Pick a reply to read and answer it.
+            <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed text-sm text-muted-foreground">
+              <Mail className="size-8 text-slate-300" />
+              Pick an email to read it.
+              {canCompose && (
+                <Button variant="outline" size="sm" onClick={() => openCompose({ mode: "new" })}>
+                  <Pencil /> Write a new email
+                </Button>
+              )}
             </div>
           )}
         </section>
       </div>
+
+      {compose && <ComposeWindow key={compose.key} request={compose} onClose={() => setCompose(null)} />}
     </div>
-  );
-}
-
-function Conversation({ id, onBack, onChanged }: { id: string; onBack: () => void; onChanged: () => void }) {
-  const [body, setBody] = useState("");
-  const { data, isLoading, refetch } = useQuery({
-    queryKey: ["inbox-message", id],
-    queryFn: async () => {
-      const d = await api.get<Detail>(`/api/inbox/${id}`);
-      onChanged(); // it's read now
-      return d;
-    },
-  });
-  const reply = useMutation({
-    mutationFn: () => api.post(`/api/inbox/${id}/reply`, { body }),
-    onSuccess: () => {
-      toast.success("Reply sent");
-      setBody("");
-      refetch();
-    },
-    onError: (e) => toast.error(e.message),
-  });
-  const remove = useMutation({
-    mutationFn: () => api.del<{ mailbox: boolean }>(`/api/inbox/${id}`),
-    onSuccess: (r) => {
-      toast.success(r.mailbox ? "Deleted — also moved to the mailbox's Trash" : "Removed from the Inbox (it's still in the mailbox)");
-      onChanged();
-      onBack();
-    },
-    onError: (e) => toast.error(e.message),
-  });
-  const unread = useMutation({
-    mutationFn: () => api.patch(`/api/inbox/${id}`, { read: false }),
-    onSuccess: () => (onChanged(), onBack()),
-    onError: (e) => toast.error(e.message),
-  });
-
-  if (isLoading || !data) return <Skeleton className="h-96" />;
-  const m = data.message;
-  const earlier = data.thread.filter((t) => t.id !== m.id);
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl border bg-card shadow-xs">
-        <header className="flex flex-wrap items-start gap-3 border-b px-4 py-3">
-          <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back">
-            <ArrowLeft />
-          </Button>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold text-slate-900">{m.subject || "(no subject)"}</h2>
-            <p className="text-sm text-slate-700">
-              {m.fromName ? `${m.fromName} ` : ""}
-              <span className="text-muted-foreground">&lt;{m.fromEmail}&gt;</span>
-            </p>
-            <p className="text-xs text-muted-foreground">
-              To {m.to} · {format(new Date(m.receivedAt), "d MMM yyyy, h:mm a")}
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            {data.lead && (
-              <Link href={`/leads/${data.lead.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                <UserRound /> {data.lead.name}
-              </Link>
-            )}
-            <Button variant="ghost" size="icon-sm" title="Mark as unread" aria-label="Mark as unread" onClick={() => unread.mutate()}>
-              <MailOpen />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title="Delete"
-              aria-label="Delete"
-              disabled={remove.isPending}
-              onClick={() => confirm("Delete this reply? It's removed from the Inbox and moved to the mailbox's Trash.") && remove.mutate()}
-            >
-              <Trash2 className="text-rose-600" />
-            </Button>
-          </div>
-        </header>
-        <div className="px-4 py-4">
-          {m.html ? <MailFrame html={m.html} /> : <p className="text-sm whitespace-pre-wrap text-slate-800">{m.text}</p>}
-          {m.attachments.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {m.attachments.map((a, i) => (
-                <span key={i} className="flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs" title="Open the mailbox to download attachments">
-                  <Paperclip className="size-3" /> {a.name} · {Math.max(1, Math.round(a.size / 1024))} KB
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Reply */}
-      <div className="rounded-xl border bg-card p-4 shadow-xs">
-        {data.canReply ? (
-          <>
-            <p className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-800">
-              <Reply className="size-4" /> Reply to {m.fromName ?? m.fromEmail}
-              <span className="font-normal text-muted-foreground">from {data.account?.email}</span>
-            </p>
-            <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your reply…" />
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">Sent in the same email thread, with their message quoted below yours.</p>
-              <Button onClick={() => reply.mutate()} disabled={!body.trim() || reply.isPending}>
-                {reply.isPending ? <Loader2 className="animate-spin" /> : <Send />} Send reply
-              </Button>
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {data.lead?.status === "DO_NOT_CONTACT"
-              ? "This lead is marked do-not-contact, so replies are turned off."
-              : `You can't send from ${data.account?.email ?? "this mailbox"}. Ask your Company Admin for access, or email the lead from the lead's page.`}
-          </p>
-        )}
-      </div>
-
-      {/* Earlier messages with this lead */}
-      {earlier.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-xs">
-          <h3 className="border-b px-4 py-2.5 text-sm font-semibold text-slate-800">Conversation with this lead</h3>
-          <ul className="divide-y">
-            {[...earlier].reverse().map((t) => (
-              <ThreadRow key={t.id} t={t} />
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ThreadRow({ t }: { t: ThreadItem }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <li className="px-4 py-3">
-      <button type="button" className="w-full text-left" onClick={() => setOpen((o) => !o)}>
-        <div className="flex items-center gap-2 text-sm">
-          <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", t.direction === "in" ? "bg-sky-50 text-sky-700" : "bg-emerald-50 text-emerald-700")}>
-            {t.direction === "in" ? "Received" : t.campaign ? "Campaign" : "Sent"}
-          </span>
-          <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{t.subject || "(no subject)"}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{t.at ? format(new Date(t.at), "d MMM, h:mm a") : ""}</span>
-        </div>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground">{t.from}</p>
-      </button>
-      {t.text && <p className={cn("mt-2 text-sm whitespace-pre-wrap text-slate-700", !open && "line-clamp-2")}>{t.text}</p>}
-    </li>
-  );
-}
-
-/** The lead's HTML email, isolated: no scripts, no access to the app; links open in a new tab. */
-function MailFrame({ html }: { html: string }) {
-  const [height, setHeight] = useState(200);
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; font-src https: data:"><base target="_blank"><style>body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937;word-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:0 0 0 8px;padding-left:10px;border-left:3px solid #e5e7eb;color:#6b7280}</style></head><body>${html}</body></html>`;
-  return (
-    <iframe
-      title="Email"
-      srcDoc={doc}
-      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      className="w-full border-0"
-      style={{ height }}
-      onLoad={(e) => {
-        const body = e.currentTarget.contentDocument?.body;
-        if (body) setHeight(Math.min(Math.max(body.scrollHeight + 16, 120), 2000));
-      }}
-    />
   );
 }

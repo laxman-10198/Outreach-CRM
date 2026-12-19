@@ -1,63 +1,119 @@
 import { Types } from "mongoose";
+import { INBOX_FOLDERS } from "@/lib/schemas";
 import { authed } from "@/server/lib/api";
-import { requestOwnerFilter } from "@/server/lib/scope";
-import { EmailAccount, InboxMessage, Lead } from "@/server/models";
 import { accountFilter } from "@/server/lib/accounts";
+import { requestOwnerFilter } from "@/server/lib/scope";
+import { CampaignMessage, EmailAccount, InboxMessage, Lead } from "@/server/models";
+import { htmlToText } from "@/server/services/template.service";
 
 const PAGE = 30;
+type Folder = (typeof INBOX_FOLDERS)[number];
 
-/** Lead replies the user may see: their own leads' (a Company Admin: the whole company's). */
+const rx = (q: string) => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+/**
+ * The Inbox folders: Inbox (lead replies), Starred, Sent (everything sent by email to the user's leads) and Trash.
+ * A user sees their own leads' mail; a Company Admin the whole company's.
+ */
 export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   const sp = new URL(req.url).searchParams;
   const page = Math.max(1, Number(sp.get("page")) || 1);
-  const filter: Record<string, unknown> = { ...(await requestOwnerFilter(user, req)), deletedAt: null };
-  if (sp.get("filter") === "unread") filter.readAt = null;
+  const folder: Folder = (INBOX_FOLDERS as readonly string[]).includes(sp.get("folder") ?? "") ? (sp.get("folder") as Folder) : "inbox";
+  const scope = await requestOwnerFilter(user, req);
   const account = sp.get("account");
-  if (account && Types.ObjectId.isValid(account)) filter.emailAccount = new Types.ObjectId(account);
+  const accountId = account && Types.ObjectId.isValid(account) ? new Types.ObjectId(account) : null;
   const q = sp.get("q")?.trim().slice(0, 100);
-  if (q) {
-    const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    filter.$or = [{ fromEmail: rx }, { fromName: rx }, { subject: rx }, { snippet: rx }];
-  }
 
-  const [rows, total, unread] = await Promise.all([
-    InboxMessage.find(filter)
-      .select("lead emailAccount fromEmail fromName subject snippet receivedAt readAt attachments")
-      .sort({ receivedAt: -1 })
-      .skip((page - 1) * PAGE)
-      .limit(PAGE)
-      .lean(),
-    InboxMessage.countDocuments(filter),
-    InboxMessage.countDocuments({ ...(await requestOwnerFilter(user, req)), deletedAt: null, readAt: null }),
+  const inScope = { ...scope, ...(accountId ? { emailAccount: accountId } : {}) };
+  const [unread, starred, trash] = await Promise.all([
+    InboxMessage.countDocuments({ ...scope, deletedAt: null, readAt: null }),
+    InboxMessage.countDocuments({ ...scope, deletedAt: null, starredAt: { $ne: null } }),
+    InboxMessage.countDocuments({ ...scope, deletedAt: { $ne: null }, purgedAt: null }),
   ]);
-  const leads = new Map(
-    (await Lead.find({ _id: { $in: rows.map((r) => r.lead) } }).select("name").lean()).map((l) => [String(l._id), l.name]),
-  );
-  const accounts = new Map(
-    (await EmailAccount.find({ _id: { $in: rows.map((r) => r.emailAccount) } }).select("email").lean()).map((a) => [String(a._id), a.email]),
-  );
 
-  // Mailboxes this user can read replies from, with their sync status, for the "Check now" bar.
-  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type inbox").sort({ createdAt: 1 }).lean();
+  let items: Record<string, unknown>[] = [];
+  let total = 0;
 
-  return {
-    items: rows.map((r) => ({
+  if (folder === "sent") {
+    const filter: Record<string, unknown> = { ...inScope, channel: "EMAIL", sentAt: { $ne: null }, hiddenAt: null };
+    if (q) filter.$or = [{ to: rx(q) }, { recipients: rx(q) }, { subject: rx(q) }];
+    const [rows, count] = await Promise.all([
+      CampaignMessage.find(filter)
+        .select("lead emailAccount to recipients cc subject text html sentAt campaign attachments")
+        .sort({ sentAt: -1 })
+        .skip((page - 1) * PAGE)
+        .limit(PAGE)
+        .lean(),
+      CampaignMessage.countDocuments(filter),
+    ]);
+    const leads = await leadNames(rows.map((r) => r.lead));
+    const accounts = await accountEmails(rows.map((r) => r.emailAccount));
+    total = count;
+    items = rows.map((r) => ({
       id: String(r._id),
+      kind: "out",
       leadId: String(r.lead),
       leadName: leads.get(String(r.lead)) ?? null,
       account: accounts.get(String(r.emailAccount)) ?? null,
-      fromEmail: r.fromEmail,
-      fromName: r.fromName ?? null,
+      name: (r.recipients?.length ? r.recipients : [r.to]).filter(Boolean).join(", "),
+      email: r.to ?? "",
+      subject: r.subject ?? "",
+      snippet: (r.text || (r.html ? htmlToText(r.html.slice(0, 20_000)) : "")).replace(/\s+/g, " ").trim().slice(0, 200),
+      at: r.sentAt,
+      read: true,
+      starred: false,
+      campaign: Boolean(r.campaign),
+      attachments: (r.attachments ?? []).length,
+    }));
+  } else {
+    const filter: Record<string, unknown> = { ...inScope };
+    if (folder === "trash") Object.assign(filter, { deletedAt: { $ne: null }, purgedAt: null });
+    else filter.deletedAt = null;
+    if (folder === "starred") filter.starredAt = { $ne: null };
+    if (sp.get("unread") === "1") filter.readAt = null;
+    if (q) filter.$or = [{ fromEmail: rx(q) }, { fromName: rx(q) }, { subject: rx(q) }, { snippet: rx(q) }];
+    const [rows, count] = await Promise.all([
+      InboxMessage.find(filter)
+        .select("lead emailAccount fromEmail fromName subject snippet receivedAt readAt starredAt attachments")
+        .sort({ receivedAt: -1 })
+        .skip((page - 1) * PAGE)
+        .limit(PAGE)
+        .lean(),
+      InboxMessage.countDocuments(filter),
+    ]);
+    const leads = await leadNames(rows.map((r) => r.lead));
+    const accounts = await accountEmails(rows.map((r) => r.emailAccount));
+    total = count;
+    items = rows.map((r) => ({
+      id: String(r._id),
+      kind: "in",
+      leadId: String(r.lead),
+      leadName: leads.get(String(r.lead)) ?? null,
+      account: accounts.get(String(r.emailAccount)) ?? null,
+      name: r.fromName || leads.get(String(r.lead)) || r.fromEmail,
+      email: r.fromEmail,
       subject: r.subject ?? "",
       snippet: r.snippet ?? "",
-      receivedAt: r.receivedAt,
+      at: r.receivedAt,
       read: Boolean(r.readAt),
+      starred: Boolean(r.starredAt),
+      campaign: false,
       attachments: (r.attachments ?? []).length,
-    })),
+    }));
+  }
+
+  // Mailboxes this user can send from / read replies from, with their sync status.
+  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type inbox").sort({ createdAt: 1 }).lean();
+
+  return {
+    folder,
+    items,
     total,
-    unread,
     page,
     pageSize: PAGE,
+    counts: { unread, starred, trash },
+    // Kept for the sidebar badge and older clients.
+    unread,
     mailboxes: mailboxes.map((m) => ({
       id: String(m._id),
       email: m.email,
@@ -68,3 +124,13 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
     })),
   };
 });
+
+async function leadNames(ids: unknown[]) {
+  const rows = await Lead.find({ _id: { $in: ids } }).select("name").lean();
+  return new Map(rows.map((l) => [String(l._id), l.name]));
+}
+
+async function accountEmails(ids: unknown[]) {
+  const rows = await EmailAccount.find({ _id: { $in: ids } }).select("email").lean();
+  return new Map(rows.map((a) => [String(a._id), a.email]));
+}

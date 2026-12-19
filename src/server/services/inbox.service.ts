@@ -39,22 +39,46 @@ function messageIds(header: string | string[] | undefined | null) {
 async function matchOutbound(accountId: Types.ObjectId, fromEmail: string, refs: string[]) {
   const sent = { emailAccount: accountId, channel: "EMAIL" as const, sentAt: { $ne: null } };
   if (refs.length) {
-    const byRef = await CampaignMessage.findOne({ ...sent, providerMessageId: { $in: refs } }).sort({ sentAt: -1 }).lean();
+    const byRef = await CampaignMessage.findOne({ ...sent, $or: [{ providerMessageId: { $in: refs } }, { messageIdHeader: { $in: refs } }] })
+      .sort({ sentAt: -1 })
+      .lean();
     if (byRef) return byRef;
   }
-  return CampaignMessage.findOne({ ...sent, to: fromEmail }).sort({ sentAt: -1 }).lean();
+  return CampaignMessage.findOne({ ...sent, $or: [{ to: fromEmail }, { recipients: fromEmail }, { cc: fromEmail }] })
+    .sort({ sentAt: -1 })
+    .lean();
 }
 
 /** Addresses this account has emailed, out of `candidates` (one query for a whole batch). */
 async function emailedAddresses(accountId: Types.ObjectId, candidates: string[]) {
   if (!candidates.length) return new Set<string>();
-  const hits = await CampaignMessage.distinct("to", { emailAccount: accountId, channel: "EMAIL", sentAt: { $ne: null }, to: { $in: candidates } });
-  return new Set(hits.map(String));
+  const sent = { emailAccount: accountId, channel: "EMAIL" as const, sentAt: { $ne: null } };
+  const lists = await Promise.all(
+    (["to", "recipients", "cc"] as const).map((f) => CampaignMessage.distinct(f, { ...sent, [f]: { $in: candidates } })),
+  );
+  const wanted = new Set(candidates);
+  return new Set(lists.flat().map(String).filter((a) => wanted.has(a)));
+}
+
+/** Message ids (out of `refs`) of mail this account sent: a reply that references one is a lead's reply. */
+async function sentIds(accountId: Types.ObjectId, refs: string[]) {
+  if (!refs.length) return new Set<string>();
+  const q = { emailAccount: accountId };
+  const [a, b] = await Promise.all([
+    CampaignMessage.distinct("providerMessageId", { ...q, providerMessageId: { $in: refs } }),
+    CampaignMessage.distinct("messageIdHeader", { ...q, messageIdHeader: { $in: refs } }),
+  ]);
+  return new Set([...a, ...b].map(String));
 }
 
 function firstAddress(a: AddressObject | AddressObject[] | undefined) {
   const v = (Array.isArray(a) ? a[0] : a)?.value?.[0];
   return { email: normalizeEmail(v?.address ?? "") ?? "", name: v?.name || undefined };
+}
+
+function addresses(a: AddressObject | AddressObject[] | undefined) {
+  const list = (Array.isArray(a) ? a : a ? [a] : []).flatMap((x) => x.value ?? []);
+  return [...new Set(list.map((v) => normalizeEmail(v.address ?? "")).filter((e): e is string => !!e))].slice(0, 50);
 }
 
 function snippetOf(text: string) {
@@ -99,6 +123,8 @@ async function saveReply(
       fromEmail: from.email,
       fromName: from.name,
       to: account.email,
+      toList: addresses(mail.to),
+      cc: addresses(mail.cc),
       subject: mail.subject?.slice(0, 500),
       text,
       html,
@@ -196,9 +222,7 @@ async function syncImap(account: AccountDoc) {
           });
         }
         const emailed = await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
-        const refHits = new Set(
-          (await CampaignMessage.distinct("providerMessageId", { emailAccount: account._id, providerMessageId: { $in: heads.flatMap((h) => h.refs) } })).map(String),
-        );
+        const refHits = await sentIds(account._id, heads.flatMap((h) => h.refs));
         for (const h of heads) {
           if (h.size > MAX_SIZE || h.from === account.email) continue;
           if (!emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;
@@ -269,9 +293,7 @@ async function syncGmail(account: AccountDoc) {
     newest = Math.max(newest, Number(meta.internalDate ?? 0));
   }
   const emailed = await emailedAddresses(account._id, [...new Set(heads.map((h) => h.from).filter(Boolean))]);
-  const refHits = new Set(
-    (await CampaignMessage.distinct("providerMessageId", { emailAccount: account._id, providerMessageId: { $in: heads.flatMap((h) => h.refs) } })).map(String),
-  );
+  const refHits = await sentIds(account._id, heads.flatMap((h) => h.refs));
   for (const h of heads) {
     if (h.size > MAX_SIZE || h.from === account.email) continue;
     if (!emailed.has(h.from) && !h.refs.some((r) => refHits.has(r))) continue;

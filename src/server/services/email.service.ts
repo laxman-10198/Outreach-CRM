@@ -14,7 +14,10 @@ export type SmtpCredentials = { host: string; port: number; secure: boolean; use
 
 export type OutgoingEmail = {
   from: { name?: string; email: string };
-  to: string;
+  to: string | string[];
+  cc?: string[];
+  /** Delivered but never shown to the other recipients. */
+  bcc?: string[];
   replyTo?: string;
   subject: string;
   html: string;
@@ -22,6 +25,9 @@ export type OutgoingEmail = {
   headers?: Record<string, string>;
   /** Gmail: keep a reply in the same conversation. */
   threadId?: string;
+  /** RFC 5322 Message-ID to use (with the angle brackets). */
+  messageId?: string;
+  attachments?: { filename: string; content: Buffer; contentType?: string }[];
 };
 
 export type SendResult = { providerMessageId: string; threadId?: string };
@@ -119,17 +125,28 @@ export async function gmailAccessToken(accountId: string, creds: GmailCredential
   }
 }
 
-async function buildMime(m: OutgoingEmail): Promise<Buffer> {
-  const composer = new MailComposer({
+function mailOptions(m: OutgoingEmail) {
+  return {
     from: m.from.name ? { name: m.from.name, address: m.from.email } : m.from.email,
     to: m.to,
+    cc: m.cc?.length ? m.cc : undefined,
+    bcc: m.bcc?.length ? m.bcc : undefined,
     replyTo: m.replyTo,
     subject: m.subject,
     html: m.html,
     text: m.text,
     headers: m.headers,
-  });
-  return new Promise((resolve, reject) => composer.compile().build((err, msg) => (err ? reject(err) : resolve(msg))));
+    messageId: m.messageId,
+    attachments: m.attachments,
+  };
+}
+
+async function buildMime(m: OutgoingEmail): Promise<Buffer> {
+  const composer = new MailComposer(mailOptions(m));
+  const node = composer.compile();
+  // The Gmail API reads Bcc from the message itself (and strips the header before delivery).
+  (node as unknown as { keepBcc: boolean }).keepBcc = true;
+  return new Promise((resolve, reject) => node.build((err, msg) => (err ? reject(err) : resolve(msg))));
 }
 
 async function sendViaGmail(accountId: string, creds: GmailCredentials, m: OutgoingEmail): Promise<SendResult> {
@@ -194,15 +211,7 @@ export async function verifySmtp(c: SmtpCredentials) {
 
 async function sendViaSmtp(accountId: string, c: SmtpCredentials, m: OutgoingEmail): Promise<SendResult> {
   try {
-    const info = await smtpTransport(accountId, c).sendMail({
-      from: m.from.name ? { name: m.from.name, address: m.from.email } : m.from.email,
-      to: m.to,
-      replyTo: m.replyTo,
-      subject: m.subject,
-      html: m.html,
-      text: m.text,
-      headers: m.headers,
-    });
+    const info = await smtpTransport(accountId, c).sendMail(mailOptions(m));
     if (info.rejected?.length) throw new ProviderError(`Recipient rejected: ${info.rejected.join(", ")}`, false);
     return { providerMessageId: info.messageId };
   } catch (e) {

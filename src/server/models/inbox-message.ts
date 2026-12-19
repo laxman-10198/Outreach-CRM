@@ -16,6 +16,9 @@ const inboxMessageSchema = new Schema(
     fromEmail: { type: String, required: true, lowercase: true },
     fromName: String,
     to: String,
+    /** Everyone the mail was addressed to (To) and copied (Cc), for "Reply all". */
+    toList: { type: [String], default: undefined },
+    cc: { type: [String], default: undefined },
     subject: String,
     text: String,
     /** Shown only in a sandboxed iframe (no scripts). */
@@ -33,8 +36,11 @@ const inboxMessageSchema = new Schema(
     receivedAt: { type: Date, required: true },
     readAt: Date,
     readBy: { type: Schema.Types.ObjectId, ref: "User" },
+    starredAt: Date,
     deletedAt: Date,
     deletedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    /** "Delete forever" from the Trash: hidden everywhere, kept only so the mailbox sync never brings it back. */
+    purgedAt: Date,
   },
   { timestamps: true },
 );
