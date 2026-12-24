@@ -4,6 +4,7 @@ import { assertCanManageAccount } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
 import { conflict, notFound } from "@/server/lib/errors";
 import { Campaign, WhatsappAccount } from "@/server/models";
+import { endAssignmentsForNumber } from "@/server/services/wa-assignment.service";
 
 const body = z.object({ name: z.string().trim().min(1).max(100).optional(), dailyLimit: z.coerce.number().int().min(1).max(100000).optional(), active: z.boolean().optional() });
 
@@ -23,6 +24,7 @@ export const DELETE = authed<{ id: string }>({}, async ({ req, user, params }) =
   }
   const a = await WhatsappAccount.findByIdAndDelete(params.id).lean();
   if (!a) throw notFound();
+  await endAssignmentsForNumber(a._id, user.id);
   await audit(req, user.id, "whatsapp_account.delete", "whatsappAccount", params.id, { phoneNumberId: a.phoneNumberId });
   return { ok: true };
 });

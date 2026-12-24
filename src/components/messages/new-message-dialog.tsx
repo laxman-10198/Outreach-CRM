@@ -35,7 +35,7 @@ export function NewMessageDialog({ open, onOpenChange, channel: initial }: { ope
 function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () => void }) {
   const qc = useQueryClient();
   const router = useRouter();
-  const { me, has } = useMe();
+  const { has } = useMe();
   const canWa = has("whatsapp");
   const canEmail = has("email");
   const [channel, setChannel] = useState<Channel>(initial ?? (canWa ? "WHATSAPP" : "EMAIL"));
@@ -57,7 +57,7 @@ function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () =
 
   const accounts =
     channel === "WHATSAPP"
-      ? (waAccounts.data ?? []).filter((a) => a.active).map((a) => ({ id: a._id, label: a.displayPhone ? `${a.name} · ${a.displayPhone}` : a.name, mine: a.assignedUser === me?.id }))
+      ? (waAccounts.data ?? []).filter((a) => a.active).map((a) => ({ id: a._id, label: a.displayPhone ? `${a.name} · ${a.displayPhone}` : a.name, mine: !!a.assignedToMe }))
       : (emailAccounts.data ?? []).filter((a) => a.active).map((a) => ({ id: a._id, label: a.email, mine: false }));
   const accountId = account || accounts.find((a) => a.mine)?.id || accounts[0]?.id || "";
   const templates = channel === "WHATSAPP" ? (waTemplates.data ?? []) : (emailTemplates.data ?? []);
@@ -145,7 +145,7 @@ function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () =
 
         {!accounts.length ? (
           <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-            {channel === "WHATSAPP" ? "No WhatsApp number is available to you. " : "No email sender is available to you. "}
+            {channel === "WHATSAPP" ? "No WhatsApp number is assigned to you yet. Ask your Company Admin, or check " : "No email sender is available to you. "}
             <Link className="font-medium underline" href={channel === "WHATSAPP" ? "/whatsapp" : "/email"}>
               {channel === "WHATSAPP" ? "WhatsApp Settings" : "Email settings"}
             </Link>

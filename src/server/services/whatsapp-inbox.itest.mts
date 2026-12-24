@@ -68,8 +68,12 @@ before(async () => {
 
   const token = encrypt("test-token");
   const [n1, n2] = await M.WhatsappAccount.create([
-    { name: "Number A", phoneNumberId: "PN_A", wabaId: "WABA", accessToken: token, createdBy: a._id, company: company._id, assignedUser: e1._id },
-    { name: "Number B", phoneNumberId: "PN_B", wabaId: "WABA", accessToken: token, createdBy: a._id, company: company._id, assignedUser: e2._id },
+    { name: "Number A", phoneNumberId: "PN_A", wabaId: "WABA", accessToken: token, createdBy: a._id, company: company._id },
+    { name: "Number B", phoneNumberId: "PN_B", wabaId: "WABA", accessToken: token, createdBy: a._id, company: company._id },
+  ]);
+  await M.WaNumberAssignment.create([
+    { company: company._id, whatsappAccount: n1._id, user: e1._id },
+    { company: company._id, whatsappAccount: n2._id, user: e2._id },
   ]);
   ids.n1 = String(n1._id);
   ids.n2 = String(n2._id);
@@ -105,12 +109,15 @@ describe("WhatsApp inbox, end to end", () => {
     assert.ok(await M.Notification.exists({ user: ids.empA, type: "WHATSAPP_MESSAGE" }));
   });
 
-  it("gives an unknown customer's chat to the number's employee", async () => {
+  it("puts an unknown customer's chat in the admin's unassigned inbox", async () => {
     await C.recordInbound(await account(ids.n2), msg("15559990000", "wamid.in.2", "Price?"));
     const conv = await M.WaConversation.findOne({ whatsappAccount: ids.n2 }).lean();
-    assert.equal(String(conv!.assignedUser), ids.empB);
+    assert.equal(conv!.assignedUser, null);
     assert.equal(conv!.lead, null);
     ids.conv2 = String(conv!._id);
+    assert.ok(await M.Notification.exists({ user: ids.admin, type: "WHATSAPP_MESSAGE" }));
+    assert.equal(await M.Notification.exists({ user: ids.empB, type: "WHATSAPP_MESSAGE" }), null);
+    await assert.rejects(C.visibleConversation(empB, ids.conv2), /not found/i);
   });
 
   it("isolates chats between employees and companies", async () => {

@@ -21,3 +21,4 @@ export * from "./wa-conversation";
 export * from "./wa-message";
 export * from "./notification";
 export * from "./mail-draft";
+export * from "./wa-number-assignment";

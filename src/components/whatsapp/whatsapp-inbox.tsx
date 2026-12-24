@@ -63,6 +63,8 @@ export function WhatsappInbox() {
   const setPage = (fn: (p: number) => number) => setPaging({ key: filterKey, page: fn(page) });
 
   const accounts = useWhatsappAccounts();
+  // Employees get only their assigned number back from the API.
+  const myNumber = isAdmin ? null : (accounts.data?.[0] ?? null);
   const employees = useQuery({
     queryKey: ["users-min"],
     queryFn: () => api.get<{ items: Employee[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role !== "SUPER_ADMIN")),
@@ -110,7 +112,7 @@ export function WhatsappInbox() {
         description={
           isAdmin
             ? "Every WhatsApp chat in your company. Assign chats to employees; replies always go out from the chat's own number."
-            : "Your WhatsApp chats, plus unassigned chats on your numbers. Replies go out from the chat's own number."
+            : `Your WhatsApp chats. ${myNumber ? `Your number: ${myNumber.displayPhone ? `${myNumber.name} · ${myNumber.displayPhone}` : myNumber.name}.` : "No WhatsApp number is assigned to you yet: ask your Company Admin."} Replies go out from the chat's own number.`
         }
         actions={<NewMessageButton channel="WHATSAPP" className="bg-green-600 hover:bg-green-600/90" />}
       />
@@ -120,7 +122,8 @@ export function WhatsappInbox() {
         <section className={cn("flex min-h-0 flex-col border-r", selected && "hidden lg:flex")}>
           <div className="space-y-2 border-b p-3">
             <div className="flex gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-[13px]">
-              {VIEWS.filter((v) => v.key !== "mine" || me?.role !== "SUPER_ADMIN").map((v) => (
+              {/* Employees only ever see their own chats: "Mine" would equal "All", and unassigned chats are for admins. */}
+              {VIEWS.filter((v) => (isAdmin ? v.key !== "mine" || me?.role !== "SUPER_ADMIN" : v.key !== "mine" && v.key !== "unassigned")).map((v) => (
                 <button
                   key={v.key}
                   type="button"

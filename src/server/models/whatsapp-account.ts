@@ -16,22 +16,12 @@ const whatsappAccountSchema = new Schema(
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
     /** The company this number belongs to (set on connect; older numbers fall back to createdBy's company). */
     company: { type: Schema.Types.ObjectId, ref: "Company", default: null },
-    /**
-     * The employee who owns this number. New chats from unknown customers on this number go to them, and it is
-     * their default number when they message a lead. Unset = chats on it start unassigned.
-     */
-    assignedUser: { type: Schema.Types.ObjectId, ref: "User", default: null },
-    /**
-     * Who in the company may use a sender the Company Admin added: everyone ("ALL", the default)
-     * or only `allowedUsers` ("SELECTED"). Senders a user adds stay theirs alone.
-     */
-    access: { type: String, enum: ["ALL", "SELECTED"], default: "ALL" },
-    allowedUsers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
+    // Who sends from this number lives in WaNumberAssignment (many employees per number, one number per employee).
+    // Older records may still hold `assignedUser` / `access` / `allowedUsers`: scripts/migrate-wa-assignments.ts reads them.
   },
   { timestamps: true },
 );
 whatsappAccountSchema.index({ company: 1 });
-whatsappAccountSchema.index({ assignedUser: 1 });
 
 export type WhatsappAccountDoc = InferSchemaType<typeof whatsappAccountSchema> & { _id: Types.ObjectId };
 const make = () => model("WhatsappAccount", whatsappAccountSchema, "whatsappAccounts");

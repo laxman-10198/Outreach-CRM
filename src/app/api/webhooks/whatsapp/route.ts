@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
     const members = await User.find({ company: signer.company }).distinct("_id");
     const owners = new Set(members.map(String));
     const accounts = await WhatsappAccount.find({ $or: [{ createdBy: { $in: members } }, ...(signer.company ? [{ company: signer.company }] : [])] })
-      .select("_id phoneNumberId company createdBy assignedUser")
+      .select("_id phoneNumberId company createdBy")
       .lean();
     const byNumber = new Map(accounts.map((a) => [a.phoneNumberId, a]));
     for (const entry of body.entry ?? []) {

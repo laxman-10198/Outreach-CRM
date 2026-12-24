@@ -1,5 +1,5 @@
 import { authed } from "@/server/lib/api";
-import { assertCanUseAccount } from "@/server/lib/accounts";
+import { assertCanUseWhatsappNumber } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
 import { templateCompany } from "@/server/lib/scope";
 import { Template, WhatsappAccount } from "@/server/models";
@@ -8,7 +8,7 @@ import { countWhatsappParams } from "@/server/services/template.service";
 
 /** Pulls message templates (and their approval status) from Meta. */
 export const POST = authed<{ id: string }>({ feature: ["templates", "whatsapp", "campaigns"], rateLimit: { limit: 6, windowSec: 60 } }, async ({ req, user, params }) => {
-  await assertCanUseAccount(user, WhatsappAccount, params.id);
+  await assertCanUseWhatsappNumber(user, params.id);
   const remote = await fetchMetaTemplates(params.id);
   const company = templateCompany(user); // synced into the company of whoever syncs (the platform for the Super Admin)
   let upserted = 0;

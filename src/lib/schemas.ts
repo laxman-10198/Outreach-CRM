@@ -93,7 +93,8 @@ export const leadAssignSchema = z.object({
 
 // ─── WhatsApp inbox ────────────────────────────────────────────────────────
 
-export const waAssignNumberSchema = z.object({ userId: objectId.nullable() });
+/** Company Admin: put an employee on a number. `move` ends their current number first (otherwise that is refused). */
+export const waNumberEmployeeSchema = z.object({ userId: objectId, move: z.boolean().optional() });
 
 export const waConversationQuerySchema = z.object({
   view: z.enum(WA_INBOX_VIEWS).default("all"),

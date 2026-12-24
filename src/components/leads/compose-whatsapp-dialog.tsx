@@ -22,7 +22,7 @@ import { api } from "@/lib/api-client";
 export function ComposeWhatsappDialog({ open, onOpenChange, lead }: { open: boolean; onOpenChange: (o: boolean) => void; lead: { _id: string; name: string; phone?: string } | null }) {
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
-  const { me } = useMe();
+  const { isAdmin } = useMe();
   const templates = useTemplates("WHATSAPP", true);
   const [picked, setAccountId] = useState("");
   const [mode, setMode] = useState<"template" | "text">("template");
@@ -32,7 +32,7 @@ export function ComposeWhatsappDialog({ open, onOpenChange, lead }: { open: bool
 
   // Default: the number assigned to me, else the first active one.
   const active = accounts.data?.filter((a) => a.active) ?? [];
-  const accountId = picked || active.find((a) => a.assignedUser && a.assignedUser === me?.id)?._id || active[0]?._id || "";
+  const accountId = picked || active.find((a) => a.assignedToMe)?._id || active[0]?._id || "";
 
   const send = useMutation({
     mutationFn: () =>
@@ -63,11 +63,17 @@ export function ComposeWhatsappDialog({ open, onOpenChange, lead }: { open: bool
         </DialogHeader>
         {noAccounts ? (
           <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-            Add a WhatsApp Cloud API number first in{" "}
-            <Link className="font-medium underline" href="/whatsapp">
-              WhatsApp settings
-            </Link>
-            .
+            {isAdmin ? (
+              <>
+                Add a WhatsApp Cloud API number first in{" "}
+                <Link className="font-medium underline" href="/whatsapp">
+                  WhatsApp settings
+                </Link>
+                .
+              </>
+            ) : (
+              "No WhatsApp number is assigned to you yet. Ask your Company Admin to assign one."
+            )}
           </p>
         ) : (
           <div className="grid gap-3">

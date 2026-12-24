@@ -53,6 +53,8 @@ export function realtimeBus(): EventEmitter {
 
 /** Whether a signed-in user should receive this event. */
 export function shouldDeliver(e: RealtimeEvent, u: { id: string; role: string; company: string | null }) {
+  // The Super Admin sees every chat, so gets every chat update (but only their own notifications).
+  if (u.role === "SUPER_ADMIN" && e.kind !== "notification") return true;
   if (e.users && !e.users.includes(u.id)) return false;
   if (u.role === "SUPER_ADMIN") return true;
   return e.company != null && e.company === u.company;

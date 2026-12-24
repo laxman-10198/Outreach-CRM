@@ -4,7 +4,7 @@ import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { badRequest, forbidden } from "@/server/lib/errors";
 import { hasFeature } from "@/server/lib/auth";
-import { assertCanUseAccount } from "@/server/lib/accounts";
+import { assertCanUseAccount, assertCanUseWhatsappNumber } from "@/server/lib/accounts";
 import { normalizeEmail, normalizePhone } from "@/server/lib/normalize";
 import { templateFilter } from "@/server/lib/scope";
 import { Contact, EmailAccount, Template, WhatsappAccount } from "@/server/models";
@@ -38,7 +38,8 @@ export const POST = authed(
 
     // Check everything that doesn't need the lead first, so a send that can't go out doesn't leave a new lead behind.
     const Account = b.channel === "EMAIL" ? EmailAccount : WhatsappAccount;
-    await assertCanUseAccount(user, Account, b.accountId);
+    if (b.channel === "EMAIL") await assertCanUseAccount(user, EmailAccount, b.accountId);
+    else await assertCanUseWhatsappNumber(user, b.accountId);
     const account = await (Account as typeof EmailAccount).findById(b.accountId).select("active").lean();
     if (!account?.active) throw badRequest(b.channel === "EMAIL" ? "Pick an active sender account" : "Pick an active WhatsApp number");
     if (b.templateId) {

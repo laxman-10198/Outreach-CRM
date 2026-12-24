@@ -15,8 +15,8 @@ export const PATCH = authed<{ id: string }>({ feature: "whatsapp", rateLimit: { 
   if (b.read) await markConversationRead(user, params.id);
   if (b.archived !== undefined) await setArchived(user, params.id, b.archived);
   if (b.assignedUser !== undefined) {
-    await assignConversation(user, params.id, b.assignedUser);
-    await audit(req, user.id, "conversation.assign", "conversation", params.id, { to: b.assignedUser });
+    const { previous } = await assignConversation(user, params.id, b.assignedUser);
+    await audit(req, user.id, "conversation.assign", "conversation", params.id, { from: previous, to: b.assignedUser });
   }
   return { ok: true };
 });

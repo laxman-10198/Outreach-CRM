@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
-import { User } from "../models";
-import { isCompanyAdmin, isSuperAdmin, type SessionUser } from "./auth";
+import { User, WaNumberAssignment, WhatsappAccount } from "../models";
+import { isAdmin, isCompanyAdmin, isSuperAdmin, type SessionUser } from "./auth";
 import { badRequest, forbidden, notFound } from "./errors";
 import { canManageMember } from "./scope";
 
@@ -57,6 +57,36 @@ export async function annotateAccounts<T extends { createdBy?: unknown; access?:
         : {}),
     };
   });
+}
+
+/**
+ * WhatsApp numbers are company numbers that the Company Admin connects and assigns:
+ * - the Super Admin sees all; a Company Admin sees and may send from every number in their company;
+ * - an employee may send only from the one number assigned to them (see WaNumberAssignment). No assignment, no number.
+ */
+export async function whatsappAccountFilter(user: SessionUser): Promise<Record<string, unknown>> {
+  if (isSuperAdmin(user)) return {};
+  if (isCompanyAdmin(user)) {
+    const or: Record<string, unknown>[] = [{ createdBy: { $in: user.memberIds.map(oid) } }];
+    if (user.company) or.push({ company: oid(user.company) });
+    return { $or: or };
+  }
+  const a = user.company ? await WaNumberAssignment.findOne({ user: oid(user.id), company: oid(user.company), active: true }).select("whatsappAccount").lean() : null;
+  return { _id: a ? a.whatsappAccount : null };
+}
+
+/** Throws unless the user may start a WhatsApp send from this number (their assigned one, for employees). */
+export async function assertCanUseWhatsappNumber(user: SessionUser, id: string) {
+  if (!Types.ObjectId.isValid(id)) throw notFound("WhatsApp number not found");
+  const filter = await whatsappAccountFilter(user);
+  // $and, not a spread: the employee filter is itself an `_id` match and must not replace this one.
+  if (await WhatsappAccount.exists({ $and: [{ _id: oid(id) }, filter] })) return;
+  if (!isAdmin(user)) {
+    throw forbidden(
+      filter._id ? "You can only send from the WhatsApp number assigned to you." : "No WhatsApp number is assigned to you yet. Ask your Company Admin to assign one.",
+    );
+  }
+  throw notFound("WhatsApp number not found");
 }
 
 /** Throws unless the user may send from this account. */

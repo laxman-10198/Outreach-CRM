@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { Panel } from "@/components/common/card-section";
@@ -18,37 +18,63 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { useMe } from "@/hooks/use-me";
-import { OwnerTag } from "@/components/common/owner-tag";
-import { AccountAccessButton } from "@/components/common/account-access";
 import { useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { whatsappAccountSchema } from "@/lib/schemas";
 
+type Employee = { _id: string; name: string; role: string; active: boolean; company?: { _id: string } | null };
+
+const numberLabel = (a: { name: string; displayPhone?: string }) => (a.displayPhone ? `${a.name} · ${a.displayPhone}` : a.name);
+
 export function WhatsappView() {
-  const { me, has, isAdmin, isSuperAdmin } = useMe();
+  const { has, isAdmin, isCompanyAdmin } = useMe();
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
   const [open, setOpen] = useState(false);
   const employees = useQuery({
     queryKey: ["users-min"],
-    queryFn: () => api.get<{ items: { _id: string; name: string; role: string; active: boolean; company?: { _id: string } | null }[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role !== "SUPER_ADMIN")),
+    queryFn: () => api.get<{ items: Employee[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role === "USER")),
     enabled: isAdmin,
     staleTime: 60_000,
   });
+  // Employee id → the number they send from (an employee has at most one).
+  const numberOf = new Map<string, string>();
+  for (const a of accounts.data ?? []) for (const e of a.employees ?? []) numberOf.set(e.id, a._id);
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] });
   const assign = useMutation({
-    mutationFn: ({ id, userId }: { id: string; userId: string | null }) => api.put(`/api/whatsapp-accounts/${id}/assign`, { userId }),
-    onSuccess: () => (toast.success("Number assignment saved"), qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] })),
-    onError: (e) => toast.error(e.message),
+    mutationFn: ({ accountId, userId, move }: { accountId: string; userId: string; move?: boolean }) => api.post(`/api/whatsapp-accounts/${accountId}/employees`, { userId, move }),
+    onSuccess: () => (toast.success("Number assigned"), refresh()),
+    onError: (e) => (toast.error(e.message), refresh()),
   });
+  const unassign = useMutation({
+    mutationFn: ({ accountId, userId }: { accountId: string; userId: string }) => api.del(`/api/whatsapp-accounts/${accountId}/employees/${userId}`),
+    onSuccess: () => (toast.success("Number removed from the employee"), refresh()),
+    onError: (e) => (toast.error(e.message), refresh()),
+  });
+
+  /** One control for assign / move / remove, from the employee's side. */
+  const changeEmployeeNumber = (u: Employee, to: string) => {
+    const from = numberOf.get(u._id) ?? "";
+    if (to === from) return;
+    const name = (id: string) => numberLabel(accounts.data?.find((a) => a._id === id) ?? { name: "this number" });
+    if (!to) {
+      if (confirm(`Remove ${name(from)} from ${u.name}? Their existing chats stay with them.`)) unassign.mutate({ accountId: from, userId: u._id });
+    } else if (!from) {
+      assign.mutate({ accountId: to, userId: u._id });
+    } else if (confirm(`Move ${u.name} from ${name(from)} to ${name(to)}? Their existing chats stay with them and keep replying from ${name(from)}.`)) {
+      assign.mutate({ accountId: to, userId: u._id, move: true });
+    }
+  };
 
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => api.patch(`/api/whatsapp-accounts/${id}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] }),
+    onSuccess: refresh,
     onError: (e) => toast.error(e.message),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.del(`/api/whatsapp-accounts/${id}`),
-    onSuccess: () => (toast.success("Number removed"), qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] })),
+    onSuccess: () => (toast.success("Number removed"), refresh()),
     onError: (e) => toast.error(e.message),
   });
   const sync = useMutation({
@@ -57,13 +83,15 @@ export function WhatsappView() {
     onError: (e) => toast.error(e.message),
   });
 
+  const companyEmployees = (a: { company?: string | null }) => (employees.data ?? []).filter((u) => !a.company || u.company?._id === a.company);
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="WhatsApp"
         description="Official WhatsApp Cloud API: approved templates, delivery and read receipts, and reply tracking."
         actions={
-          has("whatsapp") && !isSuperAdmin && (
+          isCompanyAdmin && (
             <Button size="lg" className="bg-green-600 hover:bg-green-600/90" onClick={() => setOpen(true)}>
               <Plus /> Add number
             </Button>
@@ -71,66 +99,127 @@ export function WhatsappView() {
         }
       />
 
-      <Panel title="Business phone numbers" bodyClassName="p-0">
+      <Panel title={isAdmin ? "Business phone numbers" : "Your WhatsApp number"} bodyClassName="p-0">
         {accounts.isLoading ? (
           <div className="p-4"><Skeleton className="h-16" /></div>
         ) : !accounts.data?.length ? (
           <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-            No numbers yet. You&apos;ll need a phone number ID, WhatsApp Business Account ID and a permanent system-user token from Meta Business Manager.
+            {isAdmin
+              ? "No numbers yet. You'll need a phone number ID, WhatsApp Business Account ID and a permanent system-user token from Meta Business Manager."
+              : "No WhatsApp number is assigned to you yet. Ask your Company Admin to assign one. Chats you already handle stay in the WhatsApp Inbox."}
           </div>
         ) : (
           <ul className="divide-y">
-            {accounts.data.map((a) => (
-              <li key={a._id} className="flex flex-wrap items-center gap-4 px-4 py-3">
-                <span className="flex size-10 items-center justify-center rounded-lg bg-green-50 text-green-700">
-                  <MessageCircle className="size-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-slate-900">
-                    {a.name} {a.displayPhone && <span className="font-normal text-muted-foreground">· {a.displayPhone}</span>}{" "}
-                    <OwnerTag shared={a.shared} mine={a.mine} admin={isAdmin} />
-                  </p>
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    Phone ID {a.phoneNumberId} · WABA {a.wabaId}
-                    {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
-                  </p>
-                </div>
-                {isAdmin && a.shareable ? (
-                  <SimpleSelect
-                    className="h-8 w-48"
-                    aria-label={`Employee assigned to ${a.name}`}
-                    value={a.assignedUser ?? ""}
-                    onChange={(v) => assign.mutate({ id: a._id, userId: v || null })}
-                    options={[
-                      { value: "", label: "Not assigned" },
-                      ...(employees.data ?? []).filter((u) => !a.company || u.company?._id === a.company).map((u) => ({ value: u._id, label: `Assigned: ${u.name}` })),
-                    ]}
-                  />
-                ) : a.assignedUser && a.assignedUser === me?.id ? (
-                  <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs text-green-700">Assigned to you</span>
-                ) : null}
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {a.sentToday ?? 0} / {a.dailyLimit} today
-                </span>
-                {(has("templates") || has("whatsapp") || has("campaigns")) && (
-                  <Button variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate(a._id)}>
-                    {sync.isPending && sync.variables === a._id ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sync templates
-                  </Button>
-                )}
-                {a.canManage && (
-                  <>
-                    {a.shareable && isAdmin && <AccountAccessButton kind="whatsapp" account={a} label={a.displayPhone ? `${a.name} (${a.displayPhone})` : a.name} />}
-                    <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
-                    <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.name}?`) && remove.mutate(a._id)}>
-                      <Trash2 />
+            {accounts.data.map((a) => {
+              const free = companyEmployees(a).filter((u) => !numberOf.has(u._id));
+              return (
+                <li key={a._id} className="flex flex-wrap items-center gap-4 px-4 py-3">
+                  <span className="flex size-10 items-center justify-center rounded-lg bg-green-50 text-green-700">
+                    <MessageCircle className="size-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-slate-900">
+                      {a.name} {a.displayPhone && <span className="font-normal text-muted-foreground">· {a.displayPhone}</span>}{" "}
+                      {a.assignedToMe && <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-normal text-green-700">Assigned to you</span>}
+                    </p>
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      Phone ID {a.phoneNumberId} · WABA {a.wabaId}
+                      {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
+                      {a.status === "CONNECTED" ? "Connected" : "Error"}
+                      {!a.active && " · Off"}
+                    </p>
+                    {isAdmin && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {(a.employees ?? []).length ? (
+                          a.employees!.map((e) => (
+                            <span key={e.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-0.5 pr-1 pl-2 text-xs text-slate-700">
+                              {e.name}
+                              {isCompanyAdmin && (
+                                <button
+                                  type="button"
+                                  className="rounded-full p-0.5 hover:bg-slate-200"
+                                  aria-label={`Remove ${e.name} from ${a.name}`}
+                                  onClick={() => confirm(`Remove ${numberLabel(a)} from ${e.name}? Their existing chats stay with them.`) && unassign.mutate({ accountId: a._id, userId: e.id })}
+                                >
+                                  <X className="size-3" />
+                                </button>
+                              )}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-xs text-amber-700">No employees on this number</span>
+                        )}
+                        {isCompanyAdmin && free.length > 0 && (
+                          <SimpleSelect
+                            className="h-7 w-44 text-xs"
+                            aria-label={`Assign an employee to ${a.name}`}
+                            value=""
+                            onChange={(v) => v && assign.mutate({ accountId: a._id, userId: v })}
+                            options={[{ value: "", label: "+ Assign employee" }, ...free.map((u) => ({ value: u._id, label: u.name }))]}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {a.sentToday ?? 0} / {a.dailyLimit} today
+                  </span>
+                  {(has("templates") || has("whatsapp") || has("campaigns")) && (
+                    <Button variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate(a._id)}>
+                      {sync.isPending && sync.variables === a._id ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sync templates
                     </Button>
-                  </>
-                )}
-              </li>
-            ))}
+                  )}
+                  {a.canManage && isAdmin && (
+                    <>
+                      <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
+                      <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.name}? Its employees lose this number.`) && remove.mutate(a._id)}>
+                        <Trash2 />
+                      </Button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Panel>
+
+      {isCompanyAdmin && !!accounts.data?.length && (
+        <Panel title="Employee numbers" bodyClassName="p-0">
+          {employees.isLoading ? (
+            <div className="p-4"><Skeleton className="h-10" /></div>
+          ) : !employees.data?.length ? (
+            <div className="px-4 py-6 text-center text-sm text-muted-foreground">No employees yet. Add them under Users.</div>
+          ) : (
+            <ul className="divide-y">
+              {employees.data.map((u) => {
+                const current = numberOf.get(u._id) ?? "";
+                return (
+                  <li key={u._id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{u.name}</span>
+                    {current ? (
+                      <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs text-green-700">Assigned</span>
+                    ) : (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">No number: can&apos;t send WhatsApp</span>
+                    )}
+                    <SimpleSelect
+                      className="h-8 w-60"
+                      aria-label={`WhatsApp number for ${u.name}`}
+                      value={current}
+                      disabled={assign.isPending || unassign.isPending}
+                      onChange={(v) => changeEmployeeNumber(u, v)}
+                      options={[
+                        { value: "", label: "No number" },
+                        ...accounts.data!.filter((a) => !a.company || a.company === u.company?._id).map((a) => ({ value: a._id, label: `${numberLabel(a)}${a.active ? "" : " (off)"}` })),
+                      ]}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Panel>
+      )}
 
       <div className="grid gap-3 rounded-xl border border-green-100 bg-green-50/50 p-4 text-sm text-slate-700 md:grid-cols-2 xl:grid-cols-4">
         <p>
@@ -140,7 +229,7 @@ export function WhatsappView() {
           <span className="font-semibold">24-hour window.</span> Free-text replies are only possible within 24 hours of the customer&apos;s last message.
         </p>
         <p>
-          <span className="font-semibold">Employees.</span> Assign each number to an employee: new chats on it go to them, and it&apos;s their default sender. Chats always reply from their own number.
+          <span className="font-semibold">Employees.</span> Several employees can share a number, but each employee has one number. Each chat stays with the lead&apos;s owner and replies from its own number.
         </p>
         <p>
           <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Keys &amp; Credentials.
@@ -152,7 +241,7 @@ export function WhatsappView() {
         <MessagesTable channel="WHATSAPP" />
       </div>
 
-      <AddNumberDialog open={open} onOpenChange={setOpen} />
+      {isCompanyAdmin && <AddNumberDialog open={open} onOpenChange={setOpen} />}
     </div>
   );
 }

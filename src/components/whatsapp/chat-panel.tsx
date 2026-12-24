@@ -19,7 +19,6 @@ import {
   Reply,
   ShieldAlert,
   StickyNote,
-  UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SimpleSelect } from "@/components/common/simple-select";
@@ -145,11 +144,7 @@ export function ChatPanel({ id, onBack, employees }: { id: string; onBack: () =>
               onChange={(v) => patch.mutate({ assignedUser: v || null })}
               options={c.assignee && !employees.some((e) => e._id === c.assignee!.id) ? [...assigneeOptions, { value: c.assignee.id, label: c.assignee.name }] : assigneeOptions}
             />
-          ) : !c.assignee ? (
-            <Button size="sm" variant="outline" onClick={() => patch.mutate({ assignedUser: me?.id })}>
-              <UserCheck /> Take this chat
-            </Button>
-          ) : (
+          ) : !c.assignee ? null : (
             <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-600">{c.assignee.id === me?.id ? "Assigned to you" : c.assignee.name}</span>
           )}
           {c.canReply && (

@@ -167,8 +167,10 @@ export type EmailAccountRow = {
 
 export type WhatsappAccountRow = {
   _id: string;
-  /** The employee this number is assigned to (their default sender; new chats on it go to them). */
-  assignedUser?: string | null;
+  /** Employees only see their own assigned number: always true for them. */
+  assignedToMe?: boolean;
+  /** Admins only: employees who send from this number. */
+  employees?: { id: string; name: string }[];
   name: string;
   phoneNumberId: string;
   wabaId: string;
@@ -185,9 +187,6 @@ export type WhatsappAccountRow = {
   /** A sender the Company Admin added: they choose which employees may use it. */
   shareable?: boolean;
   company?: string | null;
-  /** Only for those who manage it. */
-  access?: "ALL" | "SELECTED";
-  allowedUsers?: string[];
 };
 
 export type TemplateRow = {
