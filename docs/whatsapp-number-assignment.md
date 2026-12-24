@@ -56,6 +56,15 @@ Removes a number and ends all of its assignments. Returns `409` while an active 
 ### Webhook
 `POST /api/webhooks/whatsapp` checks the company's app-secret signature. It finds the number by `phone_number_id` and the lead by the customer's phone (preferring leads owned by that number's employees). It stores the message once and notifies only the chat's employee, or the Company Admin for unassigned chats. Live updates (`/api/events`) go only to that employee and the company's admins.
 
+### Auto-reply
+Each number has its own auto-reply (WhatsApp Settings → **Auto-reply**), off by default. It is saved with `PATCH /api/whatsapp-accounts/:id` and body `{ autoReply: { enabled, greeting, options: [{ key: "1"-"9", reply }] } }`.
+- The greeting goes out once, on the first message a customer ever sends to that number.
+- A reply that is only a menu number gets that number's answer, until someone from the team replies in the chat.
+- Nothing is sent to customers who opted out, to do-not-contact leads, or for messages older than 24 hours.
+- Chats stay unread for the team. Automatic messages show as "Auto-reply".
+
+The Meta webhook must be set up (Keys & Credentials), because that is how incoming messages arrive.
+
 ## Audit log
 `whatsapp_number.assign`, `whatsapp_number.move`, `whatsapp_number.unassign`, `whatsapp_account.connected`, `whatsapp_account.delete`, `conversation.assign`. Lead reassignment is logged as `leads.assign`, and chats follow the lead.
 

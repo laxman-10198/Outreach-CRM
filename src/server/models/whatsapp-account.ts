@@ -11,6 +11,12 @@ const whatsappAccountSchema = new Schema(
     /** Your own cap, kept at or below your Meta messaging tier. */
     dailyLimit: { type: Number, default: 250 },
     active: { type: Boolean, default: true },
+    /** Automatic replies sent by the webhook (see auto-reply.service). Off until the Company Admin sets them up. */
+    autoReply: {
+      enabled: { type: Boolean, default: false },
+      greeting: String,
+      options: { type: [{ _id: false, key: String, reply: String }], default: undefined },
+    },
     status: { type: String, enum: ["CONNECTED", "ERROR"], default: "CONNECTED" },
     lastError: String,
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },

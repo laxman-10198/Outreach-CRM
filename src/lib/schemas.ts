@@ -200,6 +200,18 @@ export const whatsappAccountSchema = z.object({
   dailyLimit: z.coerce.number().int().min(1).max(100000).default(250),
 });
 
+/** Greeting for first-time customers, and an answer for each menu number (1-9) they can reply with. */
+export const waAutoReplySchema = z
+  .object({
+    enabled: z.boolean(),
+    greeting: z.string().trim().max(4096, "At most 4096 characters"),
+    options: z
+      .array(z.object({ key: z.string().regex(/^[1-9]$/), reply: z.string().trim().min(1, "Write the answer, or remove this option").max(4096, "At most 4096 characters") }))
+      .max(9)
+      .refine((o) => new Set(o.map((x) => x.key)).size === o.length, "Each number can be used once"),
+  })
+  .refine((v) => !v.enabled || v.greeting, { path: ["greeting"], message: "Write a greeting to turn this on" });
+
 export const emailTemplateSchema = z.object({
   name: z.string().trim().min(2, "Name is required").max(120),
   category: optionalText(60),

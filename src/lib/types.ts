@@ -165,6 +165,9 @@ export type EmailAccountRow = {
   allowedUsers?: string[];
 };
 
+/** Automatic WhatsApp replies for one number: a greeting for first-time customers and an answer per menu number. */
+export type WaAutoReply = { enabled: boolean; greeting?: string | null; options?: { key: string; reply: string }[] };
+
 export type WhatsappAccountRow = {
   _id: string;
   /** Employees only see their own assigned number: always true for them. */
@@ -187,6 +190,7 @@ export type WhatsappAccountRow = {
   /** A sender the Company Admin added: they choose which employees may use it. */
   shareable?: boolean;
   company?: string | null;
+  autoReply?: WaAutoReply;
 };
 
 export type TemplateRow = {

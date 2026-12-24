@@ -30,6 +30,7 @@ const M = await import("../models");
 const C = await import("./conversation.service");
 const { assignLeads } = await import("./assignment.service");
 const { handleWhatsappInbound } = await import("./events.service");
+const { sendAutoReply } = await import("./auto-reply.service");
 const { templateFilter, canEditTemplate } = await import("../lib/scope");
 type SessionUser = import("../lib/auth").SessionUser;
 
@@ -186,6 +187,51 @@ describe("WhatsApp inbox, end to end", () => {
     await C.recordInbound(await account(ids.n1), start);
     await handleWhatsappInbound(start, new Set([ids.admin, ids.empA, ids.empB]));
     await assert.doesNotReject(C.sendFromConversation(empB, ids.conv1, { type: "text", text: "Welcome back" }));
+  });
+});
+
+describe("auto-reply", () => {
+  const receive = async (from: string, id: string, text: string, ts?: number) => {
+    const account = (await M.WhatsappAccount.findById(ids.n2).lean())!;
+    sent.length = 0;
+    if (await C.recordInbound(account, msg(from, id, text, ts))) await sendAutoReply(id);
+    return sent.map((s) => (s.body as { text?: { body: string } }).text?.body);
+  };
+  const chat = (waId: string) => M.WaConversation.findOne({ whatsappAccount: ids.n2, waId }).lean().then((c) => c!);
+
+  it("is off by default", async () => {
+    assert.deepEqual(await receive("15557770000", "wamid.ar.0", "hi"), []);
+  });
+
+  it("greets a new customer once, then answers menu numbers", async () => {
+    await M.WhatsappAccount.updateOne({ _id: ids.n2 }, { $set: { autoReply: { enabled: true, greeting: "Welcome!", options: [{ key: "1", reply: "Courses" }, { key: "4", reply: "Support" }] } } });
+    assert.deepEqual(await receive("15557770001", "wamid.ar.1", "hello"), ["Welcome!"]);
+    assert.deepEqual(await receive("15557770001", "wamid.ar.1", "hello"), [], "duplicate webhook");
+    assert.deepEqual(await receive("15557770001", "wamid.ar.2", "hello again"), []);
+    assert.deepEqual(await receive("15557770001", "wamid.ar.3", "1\uFE0F\u20E3"), ["Courses"]);
+    assert.deepEqual(await receive("15557770001", "wamid.ar.4", "4"), ["Support"]);
+    const c = await chat("+15557770001");
+    assert.equal(c.unreadCount, 4, "still unread for the team");
+    assert.equal(await M.WaMessage.countDocuments({ conversation: c._id, direction: "OUT", auto: true }), 3);
+    const shown = (await C.conversationDetail(admin, String(c._id))).messages.filter((m) => m.direction === "OUT");
+    assert.ok(shown.every((m) => m.sentBy === "Auto-reply"));
+  });
+
+  it("steps back once a person replies", async () => {
+    await C.sendFromConversation(admin, String((await chat("+15557770001"))._id), { type: "text", text: "How many children?" });
+    assert.deepEqual(await receive("15557770001", "wamid.ar.5", "1"), []);
+  });
+
+  it("does not greet people who wrote before it was on, STOP, or day-old messages", async () => {
+    assert.deepEqual(await receive("15557770000", "wamid.ar.6", "hi"), []);
+    assert.deepEqual(await receive("15557770002", "wamid.ar.7", "STOP"), []);
+    assert.deepEqual(await receive("15557770003", "wamid.ar.8", "hi", Math.floor(Date.now() / 1000) - 25 * 3600), []);
+  });
+
+  it("does nothing while the number is off", async () => {
+    await M.WhatsappAccount.updateOne({ _id: ids.n2 }, { $set: { active: false } });
+    assert.deepEqual(await receive("15557770004", "wamid.ar.9", "hi"), []);
+    await M.WhatsappAccount.updateOne({ _id: ids.n2 }, { $set: { active: true } });
   });
 });
 

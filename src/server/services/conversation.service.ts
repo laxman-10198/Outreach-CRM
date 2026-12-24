@@ -254,6 +254,7 @@ type OutboundRecord = {
   error?: string;
   sentBy?: Id | null;
   campaignMessage?: Id | null;
+  auto?: boolean;
 };
 
 /** Mirrors a message we sent (campaign, direct send or inbox reply) into its chat. */
@@ -277,6 +278,7 @@ export async function recordOutbound(conv: { _id: Types.ObjectId; company?: Type
     at,
     sentBy: r.sentBy ?? undefined,
     campaignMessage: r.campaignMessage ?? undefined,
+    auto: r.auto,
   });
   if (r.status !== "FAILED") {
     await WaConversation.updateOne({ _id: conv._id }, { $set: { ...touch(preview, "OUT", at), status: "OPEN" }, $unset: { archivedAt: 1 } });
@@ -316,7 +318,7 @@ export async function mirrorSentCampaignMessage(input: {
 }
 
 /** Opt-outs apply company-wide to this phone number. */
-async function isOptedOut(company: Types.ObjectId | null | undefined, phone: string) {
+export async function isOptedOut(company: Types.ObjectId | null | undefined, phone: string) {
   const contacts = await Contact.find({ normalizedPhone: phone, whatsappOptOut: true }).select("lead").lean();
   if (!contacts.length) return false;
   if (!company) return true;
@@ -619,7 +621,7 @@ export async function conversationDetail(user: SessionUser, id: string, before?:
       status: m.status,
       error: m.error ?? null,
       at: m.at,
-      sentBy: (m.sentBy as unknown as { name?: string } | null)?.name ?? null,
+      sentBy: (m.sentBy as unknown as { name?: string } | null)?.name ?? (m.auto ? "Auto-reply" : null),
     })),
   };
 }

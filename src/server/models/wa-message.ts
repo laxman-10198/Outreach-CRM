@@ -35,6 +35,8 @@ const waMessageSchema = new Schema(
     at: { type: Date, required: true },
     /** The employee who sent it or wrote the note. */
     sentBy: { type: Schema.Types.ObjectId, ref: "User" },
+    /** Sent by the number's auto-reply, not by a person. */
+    auto: Boolean,
     /** The outbound campaign/direct send this mirrors, if any. */
     campaignMessage: { type: Schema.Types.ObjectId, ref: "CampaignMessage" },
   },

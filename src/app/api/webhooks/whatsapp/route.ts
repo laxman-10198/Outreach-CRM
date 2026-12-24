@@ -4,6 +4,7 @@ import { hmacHex, safeEqual } from "@/server/lib/crypto";
 import { User, WhatsappAccount } from "@/server/models";
 import { companyCredentials } from "@/server/services/credential.service";
 import { handleWhatsappInbound, handleWhatsappStatus } from "@/server/services/events.service";
+import { sendAutoReply } from "@/server/services/auto-reply.service";
 import { applyStatus, recordInbound } from "@/server/services/conversation.service";
 import type { InboundWebhookMessage } from "@/server/lib/whatsapp-rules";
 
@@ -77,7 +78,10 @@ export async function POST(req: NextRequest) {
         for (const m of change.value?.messages ?? []) {
           // Chat first: it creates the conversation; the lead timeline / opt-out handling follows.
           const fresh = await recordInbound(account, m, names.get(m.from) ?? undefined).catch((e) => (console.error("[webhook:whatsapp] chat", e), true));
-          if (fresh) await handleWhatsappInbound(m, owners).catch((e) => console.error("[webhook:whatsapp] inbound", e));
+          if (!fresh) continue;
+          await handleWhatsappInbound(m, owners).catch((e) => console.error("[webhook:whatsapp] inbound", e));
+          // Last, so a STOP / START in this message is already applied.
+          await sendAutoReply(m.id).catch((e) => console.error("[webhook:whatsapp] auto-reply", e));
         }
       }
     }

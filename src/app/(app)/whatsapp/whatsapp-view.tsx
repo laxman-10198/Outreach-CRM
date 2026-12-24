@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertCircle, Bot, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { Panel } from "@/components/common/card-section";
@@ -21,6 +21,7 @@ import { useMe } from "@/hooks/use-me";
 import { useWhatsappAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { whatsappAccountSchema } from "@/lib/schemas";
+import { AutoReplyDialog } from "./auto-reply-dialog";
 
 type Employee = { _id: string; name: string; role: string; active: boolean; company?: { _id: string } | null };
 
@@ -31,6 +32,8 @@ export function WhatsappView() {
   const qc = useQueryClient();
   const accounts = useWhatsappAccounts();
   const [open, setOpen] = useState(false);
+  const [autoReplyFor, setAutoReplyFor] = useState<string | null>(null);
+  const autoReplyAccount = accounts.data?.find((a) => a._id === autoReplyFor);
   const employees = useQuery({
     queryKey: ["users-min"],
     queryFn: () => api.get<{ items: Employee[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role === "USER")),
@@ -171,6 +174,9 @@ export function WhatsappView() {
                   )}
                   {a.canManage && isAdmin && (
                     <>
+                      <Button variant="outline" size="sm" onClick={() => setAutoReplyFor(a._id)}>
+                        <Bot /> Auto-reply: {a.autoReply?.enabled ? "On" : "Off"}
+                      </Button>
                       <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a._id, body: { active: v } })} aria-label="Active" />
                       <Button variant="ghost" size="icon-sm" aria-label="Remove" onClick={() => confirm(`Remove ${a.name}? Its employees lose this number.`) && remove.mutate(a._id)}>
                         <Trash2 />
@@ -241,6 +247,7 @@ export function WhatsappView() {
         <MessagesTable channel="WHATSAPP" />
       </div>
 
+      {autoReplyAccount && <AutoReplyDialog key={autoReplyAccount._id} account={autoReplyAccount} onClose={() => setAutoReplyFor(null)} />}
       {isCompanyAdmin && <AddNumberDialog open={open} onOpenChange={setOpen} />}
     </div>
   );
