@@ -33,7 +33,7 @@ Rules:
 
 ## 3. After the change: ask before commit, push, or deploy
 
-Summarize in plain words what changed and how it was tested, then ask with AskUserQuestion:
+Summarize in plain words what changed and how it was tested, then call the AskUserQuestion tool (single choice, so the owner clicks one option) with exactly:
 
 > What should I do with this change?
 > - Commit and push only
@@ -42,6 +42,9 @@ Summarize in plain words what changed and how it was tested, then ask with AskUs
 > - Leave it uncommitted, I want to review first
 
 Rules:
+
+- Always use the AskUserQuestion tool for this question, every time. Never write the options as plain text in your reply: the owner wants clickable options.
+- Commit, push and deploy are the next steps of this skill. Run them only after the owner picks the option that includes them.
 
 - Do only what the owner picks. Approval for one change does not cover the next one.
 - Deploy only with the project's deploy script (it builds on the Mac). Never run `next build` on the server.

@@ -464,7 +464,7 @@ async function currentNumber(user: SessionUser, wanted?: string) {
     const ok = await WhatsappAccount.exists({ $and: [{ _id: oid(wanted) }, filter] });
     if (ok) return oid(wanted);
   }
-  return ((await WhatsappAccount.findOne(filter).sort({ createdAt: 1 }).select("_id").lean())?._id as Types.ObjectId) ?? null;
+  return ((await WhatsappAccount.findOne(filter).sort({ createdAt: 1, _id: 1 }).select("_id").lean())?._id as Types.ObjectId) ?? null;
 }
 
 export async function listConversations(user: SessionUser, query: ConversationQuery) {

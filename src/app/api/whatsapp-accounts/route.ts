@@ -11,7 +11,7 @@ import { assignmentsByNumber } from "@/server/services/wa-assignment.service";
 
 /** Admins: every company number with the employees on it. Employees: only the number assigned to them. */
 export const GET = authed({}, async ({ user }) => {
-  const rows = await WhatsappAccount.find(await whatsappAccountFilter(user)).select("-assignedUser -access -allowedUsers").sort({ createdAt: 1 }).lean();
+  const rows = await WhatsappAccount.find(await whatsappAccountFilter(user)).select("-assignedUser -access -allowedUsers").sort({ createdAt: 1, _id: 1 }).lean();
   const items = await annotateAccounts(rows, user);
   const onNumber = isAdmin(user) ? await assignmentsByNumber(rows.map((a) => a._id)) : null;
   return {

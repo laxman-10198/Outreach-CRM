@@ -363,24 +363,24 @@ export const CREDENTIAL_META: Record<
   },
   whatsapp_webhook: {
     label: "WhatsApp webhook",
-    description: "Verifies Meta's delivery, read and reply callbacks for your company's WhatsApp numbers.",
+    description:
+      "One webhook for the whole platform: Meta's delivery, read and reply callbacks for every company's WhatsApp numbers. All numbers must belong to this Meta app.",
     fields: [
-      { key: "appSecret", label: "Meta app secret", secret: true },
-      { key: "verifyToken", label: "Verify token", secret: true, placeholder: "Any random string — paste the same in Meta" },
+      { key: "appSecret", label: "Meta app secret", secret: true, optional: true, hint: "Needed to receive messages and read receipts." },
+      { key: "verifyToken", label: "Verify token", secret: true, placeholder: "Click Generate token, or type 32+ random characters" },
     ],
-    level: "COMPANY",
-    companyAdminOnly: true,
+    level: "PLATFORM",
     guide: {
       steps: [
-        "Open Meta for Developers → My Apps and pick the Business app that has WhatsApp added (the one your WhatsApp numbers belong to).",
-        "Go to App settings → Basic. Next to App secret click Show, then copy it into “Meta app secret” below.",
-        "Make up a verify token: any long random text, e.g. laximo-7f3k9q2x. Type it into “Verify token” below and click Save for company first.",
-        "In the app go to WhatsApp → Configuration → Webhook → Edit. Paste the WhatsApp webhook URL from “URLs to register” at the bottom of this page as the Callback URL, enter the same verify token, then click Verify and save.",
+        "Open Meta for Developers → My Apps and pick the Business app that has WhatsApp added (every company's numbers must belong to it).",
+        "Go to App settings → Basic. Next to App secret click Show, then copy it into “Meta app secret” below and save.",
+        "Click Generate token. A new 32-character verify token is saved right away; copy it.",
+        "In the app go to WhatsApp → Configuration → Webhook → Edit. Paste the Callback URL shown on this card, paste the verify token, then click Verify and save.",
         "Under Webhook fields, click Manage and subscribe to “messages”. Delivery, read receipts and replies now show up in the CRM.",
       ],
       link: "https://developers.facebook.com/apps/",
       linkLabel: "Open Meta for Developers",
-      note: "Without it you can still send WhatsApp messages; you just won't see delivered, read or reply updates.",
+      note: "Generating a new token stops the old one at once: paste the new token in Meta and click Verify and save again. Sending works without the webhook; you just won't see delivered, read or reply updates.",
     },
   },
   email_webhook: {

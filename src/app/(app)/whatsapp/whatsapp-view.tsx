@@ -252,7 +252,7 @@ export function WhatsappView() {
           <span className="font-semibold">Employees.</span> Each number belongs to one employee, and each employee has one number. Its chats belong to the number: whoever holds it sees and answers them.
         </p>
         <p>
-          <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Keys &amp; Credentials.
+          <span className="font-semibold">Webhook.</span> The Super Admin sets up one webhook for the whole platform, so delivery, read receipts and replies arrive here. Your numbers must belong to the platform&apos;s Meta app.
         </p>
       </div>
 

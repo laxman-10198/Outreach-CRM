@@ -6,7 +6,7 @@ import { systemEmailProvider } from "@/server/services/mail.service";
 
 /**
  * Super Admin: which system services are configured (booleans only — secrets never leave the server).
- * Company Admin: the URLs to register in their own Google / Meta / email provider settings.
+ * Both: the URLs to register with Google / Meta / email providers (the Super Admin registers the WhatsApp one).
  */
 export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ user }) => {
   const webhookUrls = {
@@ -16,6 +16,7 @@ export const GET = authed({ role: "COMPANY_ADMIN" }, async ({ user }) => {
   };
   if (!isSuperAdmin(user)) return { webhookUrls };
   return {
+    webhookUrls,
     googlePlaces: Boolean(await resolveCredential("google_places")),
     passwordResetEmail: Boolean((await systemEmailProvider()).provider),
     emailEnrichment: env().ENABLE_EMAIL_ENRICHMENT,

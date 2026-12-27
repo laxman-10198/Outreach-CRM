@@ -25,7 +25,7 @@ export async function currentMailbox(user: SessionUser, wanted?: string | null):
   if (wanted && Types.ObjectId.isValid(wanted) && (await EmailAccount.exists({ $and: [{ _id: new Types.ObjectId(wanted) }, filter] }))) {
     return new Types.ObjectId(wanted);
   }
-  return ((await EmailAccount.findOne(filter).sort({ active: -1, createdAt: 1 }).select("_id").lean())?._id as Types.ObjectId) ?? null;
+  return ((await EmailAccount.findOne(filter).sort({ active: -1, createdAt: 1, _id: 1 }).select("_id").lean())?._id as Types.ObjectId) ?? null;
 }
 
 /** Whether this user may open one received email. */

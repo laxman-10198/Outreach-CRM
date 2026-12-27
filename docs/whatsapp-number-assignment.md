@@ -69,7 +69,11 @@ Body: `{ userId: id | null, move?, replace? }`. `409` if the mailbox belongs to 
 `POST /api/messages/whatsapp`, campaigns and `POST /api/messages/manual` accept only a number the sender may use: an employee's own number, or any company number for the Company Admin. Otherwise `403` with a clear message. The Super Admin can't send.
 
 ### Webhook
-`POST /api/webhooks/whatsapp` checks the company's app-secret signature. It finds the number by `phone_number_id` and the lead by the customer's phone. The chat goes to the number's employee. It stores the message once and notifies that employee, or the Company Admin when the number has none. Live updates (`/api/events`) go only to that employee and the company's admins.
+One webhook for the whole platform. The Super Admin sets the Meta app secret and verify token under Keys & Credentials → **WhatsApp webhook**. Company Admins don't set it. Every company's numbers must belong to that Meta app.
+- `GET /api/webhooks/whatsapp` answers Meta's verification with the platform verify token.
+- `POST /api/credentials/whatsapp_webhook/verify-token` (Super Admin) generates a new 32-character token (letters and digits), saves it at once and returns it once. The old token stops working, so paste the new one in Meta and click **Verify and save**.
+
+`POST /api/webhooks/whatsapp` checks the platform app-secret signature. It finds the number by `phone_number_id` (unique across companies), and only that number's company's messages and leads are touched. It finds the lead by the customer's phone. The chat goes to the number's employee. It stores the message once and notifies that employee, or the Company Admin when the number has none. Live updates (`/api/events`) go only to that employee and the company's admins.
 
 ### Auto-reply
 Each number has its own auto-reply (WhatsApp Settings → **Auto-reply**), off by default. It is saved with `PATCH /api/whatsapp-accounts/:id` and body `{ autoReply: { enabled, greeting, options: [{ key: "1"-"9", reply }] } }`.
@@ -78,7 +82,7 @@ Each number has its own auto-reply (WhatsApp Settings → **Auto-reply**), off b
 - Nothing is sent to customers who opted out, to do-not-contact leads, or for messages older than 24 hours.
 - Chats stay unread for the team. Automatic messages show as "Auto-reply".
 
-The Meta webhook must be set up (Keys & Credentials), because that is how incoming messages arrive.
+The Meta webhook must be set up, because that is how incoming messages arrive.
 
 ## Audit log
 `whatsapp_number.assign`, `whatsapp_number.move`, `whatsapp_number.unassign`, `whatsapp_account.connected`, `whatsapp_account.delete`, `email_account.assign`, `email_account.unassign`.

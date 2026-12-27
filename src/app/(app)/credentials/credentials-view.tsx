@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { BookOpen, CheckCircle2, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, ShieldCheck, Trash2, UserRound, XCircle } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Mail, MessageCircle, RefreshCw, ShieldCheck, Trash2, UserRound, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Panel } from "@/components/common/card-section";
 import { Field } from "@/components/common/field";
@@ -33,7 +33,7 @@ export function CredentialsView() {
         title="Keys & Credentials"
         description={
           isSuperAdmin
-            ? "System service keys (Google Maps / Places…), used across the whole platform. Gmail, WhatsApp and email are set up by each company. Stored encrypted; never shown again in full."
+            ? "System service keys (Google Maps / Places…) and the WhatsApp webhook, used across the whole platform. Gmail, WhatsApp numbers and email are set up by each company. Stored encrypted; never shown again in full."
             : isCompanyAdmin
               ? `${me?.companyName ?? "Your company"}'s own channels for messaging leads: WhatsApp numbers, Gmail inboxes and email from your company's domain. Lead Search is provided by the platform — no key needed. Stored encrypted; never shown again in full.`
               : "API keys and sender accounts your services run on. Stored encrypted; never shown again in full."
@@ -221,6 +221,8 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
       </p>
       {meta.guide && <GuideToggle guide={meta.guide} title="How to get these keys" className="mt-3" />}
 
+      {superAdmin && row.provider === "whatsapp_webhook" && <WhatsappWebhookTools saved={row.platform.set} />}
+
       {superAdmin && row.env && !row.platform.set && (
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           Currently read from the server&apos;s <code>.env</code> file. Save a key here to manage it from the app instead — it takes priority.
@@ -304,6 +306,68 @@ function CredentialCard({ row, level, own }: { row: CredentialStatusRow; level: 
         </form>
       )}
     </Panel>
+  );
+}
+
+/** Super Admin, WhatsApp webhook card: the callback URL to paste in Meta, and a one-click new verify token. */
+function WhatsappWebhookTools({ saved }: { saved: boolean }) {
+  const qc = useQueryClient();
+  const [token, setToken] = useState<string | null>(null);
+  const { data } = useQuery({
+    queryKey: ["integrations"],
+    queryFn: () => api.get<{ webhookUrls?: { whatsapp: string } }>("/api/settings/integrations"),
+  });
+  const generate = useMutation({
+    mutationFn: () => api.post<{ token: string }>("/api/credentials/whatsapp_webhook/verify-token", {}),
+    onSuccess: (r) => {
+      setToken(r.token);
+      toast.success("New verify token saved. Paste it in Meta and click Verify and save.");
+      qc.invalidateQueries({ queryKey: ["credentials"] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast.success("Copied"));
+  const url = data?.webhookUrls?.whatsapp;
+
+  return (
+    <div className="mt-4 grid gap-3 rounded-lg border border-slate-200 p-3 text-sm">
+      {url && (
+        <div className="min-w-0">
+          <p className="mb-1 text-xs font-medium text-slate-600">Callback URL</p>
+          <div className="flex gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 text-xs">{url}</code>
+            <Button size="icon-sm" variant="outline" onClick={() => copy(url)} aria-label="Copy callback URL">
+              <Copy />
+            </Button>
+          </div>
+        </div>
+      )}
+      {token && (
+        <div className="min-w-0">
+          <p className="mb-1 text-xs font-medium text-slate-600">New verify token (shown only now)</p>
+          <div className="flex gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-md bg-emerald-50 px-2 py-1.5 text-xs text-emerald-800">{token}</code>
+            <Button size="icon-sm" variant="outline" onClick={() => copy(token)} aria-label="Copy verify token">
+              <Copy />
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={generate.isPending}
+          onClick={() =>
+            (!saved || confirm("Generate a new 32-character verify token? It is saved now and the old token stops working.")) &&
+            generate.mutate()
+          }
+        >
+          {generate.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} Generate token
+        </Button>
+        <span className="text-xs text-muted-foreground">32 letters and digits, saved at once. Paste it in Meta afterwards.</span>
+      </div>
+    </div>
   );
 }
 
@@ -403,16 +467,15 @@ function SendingAccounts({ level, own }: { level: "COMPANY" | "USER"; own: boole
 function UrlsToRegister() {
   const { data } = useQuery({
     queryKey: ["integrations"],
-    queryFn: () => api.get<{ webhookUrls: { whatsapp: string; email: string; gmailRedirect: string } }>("/api/settings/integrations"),
+    queryFn: () => api.get<{ webhookUrls: { email: string; gmailRedirect: string } }>("/api/settings/integrations"),
   });
   if (!data) return null;
   const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast.success("Copied"));
   return (
     <Panel title="URLs to register with providers">
-      <div className="grid gap-3 text-sm md:grid-cols-3">
+      <div className="grid gap-3 text-sm md:grid-cols-2">
         {[
           { label: "Google OAuth redirect URI", value: data.webhookUrls.gmailRedirect },
-          { label: "WhatsApp webhook (callback URL)", value: data.webhookUrls.whatsapp },
           { label: "Email events webhook", value: data.webhookUrls.email },
         ].map((u) => (
           <div key={u.label} className="min-w-0">

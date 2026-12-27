@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { CREDENTIAL_META, CREDENTIAL_PROVIDERS, type CredentialMode, type CredentialProvider, type CredentialScope, type Role } from "@/lib/constants";
 import { hasFeature, isSuperAdmin, normalizeRole, type SessionUser } from "../lib/auth";
 import { decryptJSON, encryptJSON } from "../lib/crypto";
@@ -217,4 +218,25 @@ export async function saveCredential(provider: CredentialProvider, scope: Creden
 export async function deleteCredential(provider: CredentialProvider, scope: CredentialScope, user: SessionUser) {
   const res = await Credential.deleteOne({ provider, scope, owner: ownerFor(scope, user) });
   return res.deletedCount > 0;
+}
+
+const TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/** 32 random letters and digits (crypto-random, no bias). */
+export function randomToken(length = 32) {
+  let t = "";
+  for (let i = 0; i < length; i++) t += TOKEN_CHARS[randomInt(TOKEN_CHARS.length)];
+  return t;
+}
+
+/**
+ * Super Admin: replaces the platform WhatsApp webhook's verify token with a new 32-character one and saves it at once.
+ * The app secret is kept. The old token stops working immediately. Returns the new token, shown in full only this once.
+ */
+export async function regenerateWhatsappVerifyToken(user: SessionUser) {
+  if (!isSuperAdmin(user)) throw new HttpError(403, "Only the Super Admin can generate the webhook token");
+  const verifyToken = randomToken(32);
+  const existing = await load("whatsapp_webhook", "PLATFORM", null);
+  await saveCredential("whatsapp_webhook", "PLATFORM", user, { ...existing, verifyToken });
+  return verifyToken;
 }
