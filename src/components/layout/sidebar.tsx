@@ -79,6 +79,17 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </ul>
       </div>
+      <p className="flex flex-wrap gap-x-3 gap-y-1 px-6 pb-4 text-xs text-sidebar-foreground/60">
+        {[
+          ["/help", "Help & support"],
+          ["/privacy", "Privacy"],
+          ["/terms", "Terms"],
+        ].map(([href, label]) => (
+          <Link key={href} href={href} target="_blank" className="hover:text-white hover:underline">
+            {label}
+          </Link>
+        ))}
+      </p>
     </nav>
   );
 }

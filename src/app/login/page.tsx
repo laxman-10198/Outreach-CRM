@@ -77,8 +77,20 @@ export default function LoginPage() {
               </a>
             </p>
             <p className="mt-3 text-center text-xs text-muted-foreground">
+              <Link href="/privacy" className="hover:text-teal-700 hover:underline">
+                Privacy
+              </Link>
+              {" · "}
+              <Link href="/terms" className="hover:text-teal-700 hover:underline">
+                Terms
+              </Link>
+              {" · "}
+              <Link href="/help" className="hover:text-teal-700 hover:underline">
+                Help
+              </Link>
+              {" · "}
               <Link href="/cookies" className="hover:text-teal-700 hover:underline">
-                Cookie policy
+                Cookies
               </Link>
               {" · "}
               <CookieSettingsButton />

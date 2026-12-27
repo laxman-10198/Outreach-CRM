@@ -189,7 +189,16 @@ export default function Home() {
 
       <footer className="border-t py-6 text-center text-sm text-slate-500">
         <p>© Laximo Tech Solutions · AI · Software · Cloud · Web · Mobile · Digital Marketing</p>
-        <p className="mt-2 flex justify-center gap-4">
+        <p className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+          <Link href="/privacy" className="hover:text-teal-700 hover:underline">
+            Privacy policy
+          </Link>
+          <Link href="/terms" className="hover:text-teal-700 hover:underline">
+            Terms &amp; conditions
+          </Link>
+          <Link href="/help" className="hover:text-teal-700 hover:underline">
+            Help &amp; support
+          </Link>
           <Link href="/cookies" className="hover:text-teal-700 hover:underline">
             Cookie policy
           </Link>
