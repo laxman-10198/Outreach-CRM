@@ -3,14 +3,14 @@ import { inboxBulkSchema } from "@/lib/schemas";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { badRequest } from "@/server/lib/errors";
-import { inboxScope } from "@/server/lib/inbox-scope";
-import { ownerFilter } from "@/server/lib/scope";
+import { assertCanChangeMail, inboxScope } from "@/server/lib/inbox-scope";
 import { CampaignMessage, InboxMessage, MailDraft } from "@/server/models";
 import { trashInMailbox } from "@/server/services/inbox.service";
 import { restoreInMailbox } from "@/server/services/mailbox.service";
 
 /** Several messages at once: read / unread, star / unstar, delete, restore, delete forever. */
 export const POST = authed({ feature: "email", rateLimit: { limit: 60, windowSec: 60 } }, async ({ req, user }) => {
+  assertCanChangeMail(user);
   const { kind, ids, action } = await parseBody(req, inboxBulkSchema);
   const _id = { $in: ids.map((id) => new Types.ObjectId(id)) };
 
@@ -22,7 +22,7 @@ export const POST = authed({ feature: "email", rateLimit: { limit: 60, windowSec
 
   if (kind === "out") {
     if (action !== "trash") throw badRequest("Sent mail can only be removed from the Sent folder");
-    const r = await CampaignMessage.updateMany({ _id, ...ownerFilter(user), channel: "EMAIL" }, { $set: { hiddenAt: new Date() } });
+    const r = await CampaignMessage.updateMany({ _id, ...(await inboxScope(user)), channel: "EMAIL" }, { $set: { hiddenAt: new Date() } });
     await audit(req, user.id, "inbox.sent.hide", "campaignMessage", undefined, { count: r.modifiedCount });
     return { ok: true, count: r.modifiedCount };
   }

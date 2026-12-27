@@ -2,8 +2,8 @@ import { Types } from "mongoose";
 import { INBOX_FOLDERS } from "@/lib/schemas";
 import { authed } from "@/server/lib/api";
 import { accountFilter } from "@/server/lib/accounts";
-import { inboxScope } from "@/server/lib/inbox-scope";
-import { requestOwnerFilter } from "@/server/lib/scope";
+import { currentMailbox } from "@/server/lib/inbox-scope";
+import { isSuperAdmin } from "@/server/lib/auth";
 import { CampaignMessage, EmailAccount, InboxMessage, Lead, MailDraft } from "@/server/models";
 import { htmlToText } from "@/server/services/template.service";
 
@@ -13,25 +13,22 @@ type Folder = (typeof INBOX_FOLDERS)[number];
 const rx = (q: string) => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
 /**
- * The Inbox folders: Inbox, Starred, Drafts (the user's own), Sent (everything sent by email to the user's leads)
- * and Trash. Received mail: lead replies are seen by the lead's owner (a Company Admin sees the company's), other
- * mail by everyone who can use the mailbox it arrived in.
+ * The Inbox folders for ONE mailbox at a time: Inbox, Starred, Drafts (the user's own), Sent and Trash.
+ * Employees see their own mailbox; admins pick one with ?account= (default: the first). See inbox-scope.ts.
  */
 export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   const sp = new URL(req.url).searchParams;
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const folder: Folder = (INBOX_FOLDERS as readonly string[]).includes(sp.get("folder") ?? "") ? (sp.get("folder") as Folder) : "inbox";
-  const owners = await requestOwnerFilter(user, req);
-  const scope = await inboxScope(user, req);
-  const account = sp.get("account");
-  const accountId = account && Types.ObjectId.isValid(account) ? new Types.ObjectId(account) : null;
+  const accountId = await currentMailbox(user, sp.get("account"));
   const q = sp.get("q")?.trim().slice(0, 100);
 
-  const byAccount = accountId ? { emailAccount: accountId } : {};
+  // No mailbox: nothing matches.
+  const scope = { emailAccount: accountId ?? new Types.ObjectId("000000000000000000000000") };
   const [unread, starred, trash, drafts] = await Promise.all([
-    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: null, readAt: null }),
-    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: null, starredAt: { $ne: null } }),
-    InboxMessage.countDocuments({ ...scope, ...byAccount, deletedAt: { $ne: null }, purgedAt: null }),
+    InboxMessage.countDocuments({ ...scope, deletedAt: null, readAt: null }),
+    InboxMessage.countDocuments({ ...scope, deletedAt: null, starredAt: { $ne: null } }),
+    InboxMessage.countDocuments({ ...scope, deletedAt: { $ne: null }, purgedAt: null }),
     MailDraft.countDocuments({ owner: user.id }),
   ]);
 
@@ -63,7 +60,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       attachments: 0,
     }));
   } else if (folder === "sent") {
-    const filter: Record<string, unknown> = { ...owners, ...byAccount, channel: "EMAIL", sentAt: { $ne: null }, hiddenAt: null };
+    const filter: Record<string, unknown> = { ...scope, channel: "EMAIL", sentAt: { $ne: null }, hiddenAt: null };
     if (q) filter.$or = [{ to: rx(q) }, { recipients: rx(q) }, { subject: rx(q) }];
     const [rows, count] = await Promise.all([
       CampaignMessage.find(filter)
@@ -94,7 +91,7 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       attachments: (r.attachments ?? []).length,
     }));
   } else {
-    const filter: Record<string, unknown> = { ...scope, ...byAccount };
+    const filter: Record<string, unknown> = { ...scope };
     if (folder === "trash") Object.assign(filter, { deletedAt: { $ne: null }, purgedAt: null });
     else filter.deletedAt = null;
     if (folder === "starred") filter.starredAt = { $ne: null };
@@ -132,10 +129,12 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
   }
 
   // Mailboxes this user can send from / read replies from, with their sync status.
-  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type displayName replyTo status lastError dailyLimit inbox").sort({ createdAt: 1 }).lean();
+  const mailboxes = await EmailAccount.find({ ...(await accountFilter(user)), active: true }).select("email type displayName replyTo status lastError dailyLimit inbox createdBy assignedUser").sort({ createdAt: 1 }).populate("assignedUser", "name").populate({ path: "createdBy", select: "company", populate: { path: "company", select: "name" } }).lean();
 
   return {
     folder,
+    current: accountId ? String(accountId) : null,
+    canSend: !isSuperAdmin(user),
     items,
     total,
     page,
@@ -156,6 +155,8 @@ export const GET = authed({ feature: "email" }, async ({ req, user }) => {
       scope: m.inbox?.scope === "LEADS" ? "LEADS" : "ALL",
       lastSyncAt: m.inbox?.lastSyncAt ?? null,
       error: m.inbox?.error ?? null,
+      owner: (m.assignedUser as unknown as { name?: string } | null)?.name ?? null,
+      company: (m.createdBy as unknown as { company?: { name?: string } | null } | null)?.company?.name ?? null,
     })),
   };
 });

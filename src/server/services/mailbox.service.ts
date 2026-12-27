@@ -89,7 +89,7 @@ async function loadSource(user: SessionUser, kind: "in" | "out", id: string): Pr
     };
   }
   const m = await CampaignMessage.findById(id).lean();
-  if (!m || m.channel !== "EMAIL" || !m.sentAt || !m.emailAccount || !canSee(user, m.owner)) throw notFound("Message not found");
+  if (!m || m.channel !== "EMAIL" || !m.sentAt || !m.emailAccount || !(await canSeeInbox(user, m))) throw notFound("Message not found");
   const account = await EmailAccount.findById(m.emailAccount).select("email type").lean();
   // SMTP sends keep the RFC Message-ID as the provider id; Gmail's provider id is its own, so use the header we set.
   const rfc = m.messageIdHeader ?? (m.providerMessageId?.startsWith("<") ? m.providerMessageId : null);
@@ -314,14 +314,15 @@ export type ThreadEntry = {
 };
 
 /** Every email with a lead (sent and received), oldest first: the conversation shown in the reading pane. */
-export async function leadThread(leadId: Types.ObjectId | string, limit = 40): Promise<ThreadEntry[]> {
+/** The email conversation with a lead, within one mailbox (mail belongs to its mailbox's employee). */
+export async function leadThread(leadId: Types.ObjectId | string, mailbox: Types.ObjectId | null | undefined, limit = 40): Promise<ThreadEntry[]> {
   const [sent, received] = await Promise.all([
-    CampaignMessage.find({ lead: leadId, channel: "EMAIL", sentAt: { $ne: null } })
+    CampaignMessage.find({ lead: leadId, emailAccount: mailbox, channel: "EMAIL", sentAt: { $ne: null } })
       .select("subject text html sentAt to recipients cc campaign emailAccount attachments")
       .sort({ sentAt: -1 })
       .limit(limit)
       .lean(),
-    InboxMessage.find({ lead: leadId, deletedAt: null })
+    InboxMessage.find({ lead: leadId, emailAccount: mailbox, deletedAt: null })
       .select("subject text html fromEmail fromName receivedAt to toList cc attachments emailAccount")
       .sort({ receivedAt: -1 })
       .limit(limit)

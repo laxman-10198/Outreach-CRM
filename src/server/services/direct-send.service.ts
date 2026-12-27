@@ -2,10 +2,10 @@ import type { z } from "zod";
 import type { sendEmailSchema, sendWhatsappSchema } from "@/lib/schemas";
 import { sanitizeEmailHtml } from "@/lib/sanitize-email-html";
 import { assertCanUseAccount, assertCanUseWhatsappNumber } from "../lib/accounts";
-import { isAdmin, type SessionUser } from "../lib/auth";
+import type { SessionUser } from "../lib/auth";
 import { badRequest, notFound } from "../lib/errors";
 import { canSee, templateFilter } from "../lib/scope";
-import { CampaignMessage, Contact, EmailAccount, Lead, Template, WaConversation, WhatsappAccount } from "../models";
+import { CampaignMessage, Contact, EmailAccount, Lead, Template, WhatsappAccount } from "../models";
 import { enqueueMessage } from "../queue/queues";
 import { logActivity } from "./activity.service";
 import { assertBillingOk } from "./billing.service";
@@ -22,18 +22,9 @@ export async function queueDirectWhatsapp(user: SessionUser, b: z.infer<typeof s
   const contact = await Contact.findOne({ lead: lead._id, isPrimary: true }).lean();
   if (!(contact?.normalizedPhone ?? lead.phone)) throw badRequest("This lead has no phone number");
   if (contact?.whatsappOptOut) throw badRequest("This contact has opted out of WhatsApp");
-  // A lead's chat lives on one number: keep sending from it, so replies never split across numbers.
-  // Whoever handles that chat keeps using its number, even after being moved to another number.
-  const chat = await WaConversation.findOne({ lead: lead._id, status: "OPEN" }).sort({ lastMessageAt: -1 }).populate("whatsappAccount", "name displayPhone active").lean();
-  const chatAccount = chat?.whatsappAccount as unknown as { _id: unknown; name: string; displayPhone?: string; active?: boolean } | null;
-  let accountId = b.accountId;
-  if (chatAccount?.active && String(chatAccount._id) !== b.accountId) {
-    const handlesChat = isAdmin(user) || String(chat!.assignedUser ?? "") === user.id;
-    if (!handlesChat) throw badRequest(`This lead already has a WhatsApp chat on ${chatAccount.displayPhone ?? chatAccount.name}. Ask an admin to reassign it to you.`);
-    accountId = String(chatAccount._id);
-  } else {
-    await assertCanUseWhatsappNumber(user, b.accountId);
-  }
+  // Each number belongs to one employee: send from the chosen number (an employee's own one).
+  await assertCanUseWhatsappNumber(user, b.accountId);
+  const accountId = b.accountId;
   const account = await WhatsappAccount.findById(accountId).select("_id active").lean();
   if (!account?.active) throw badRequest("Pick an active WhatsApp number");
   if (b.templateId) {

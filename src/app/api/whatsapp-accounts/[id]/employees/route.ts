@@ -9,7 +9,7 @@ import { assignNumber } from "@/server/services/wa-assignment.service";
  */
 export const POST = authed<{ id: string }>({ role: "COMPANY_ADMIN", rateLimit: { limit: 60, windowSec: 60 } }, async ({ req, user, params }) => {
   const b = await parseBody(req, waNumberEmployeeSchema);
-  const r = await assignNumber(user, params.id, b.userId, { move: b.move });
+  const r = await assignNumber(user, params.id, b.userId, { move: b.move, replace: b.replace });
   await audit(req, user.id, r.previousAccountId ? "whatsapp_number.move" : "whatsapp_number.assign", "whatsappAccount", params.id, { userId: b.userId, from: r.previousAccountId });
   return { ok: true, ...r };
 });

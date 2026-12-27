@@ -40,13 +40,20 @@ export function WhatsappView() {
     enabled: isAdmin,
     staleTime: 60_000,
   });
-  // Employee id → the number they send from (an employee has at most one).
+  // One to one: employee id → their number, and number id → its employee.
   const numberOf = new Map<string, string>();
-  for (const a of accounts.data ?? []) for (const e of a.employees ?? []) numberOf.set(e.id, a._id);
+  const holderOf = new Map<string, { id: string; name: string }>();
+  for (const a of accounts.data ?? []) {
+    for (const e of a.employees ?? []) {
+      numberOf.set(e.id, a._id);
+      holderOf.set(a._id, e);
+    }
+  }
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["whatsapp-accounts"] });
   const assign = useMutation({
-    mutationFn: ({ accountId, userId, move }: { accountId: string; userId: string; move?: boolean }) => api.post(`/api/whatsapp-accounts/${accountId}/employees`, { userId, move }),
+    mutationFn: ({ accountId, userId, move, replace }: { accountId: string; userId: string; move?: boolean; replace?: boolean }) =>
+      api.post(`/api/whatsapp-accounts/${accountId}/employees`, { userId, move, replace }),
     onSuccess: () => (toast.success("Number assigned"), refresh()),
     onError: (e) => (toast.error(e.message), refresh()),
   });
@@ -62,12 +69,14 @@ export function WhatsappView() {
     if (to === from) return;
     const name = (id: string) => numberLabel(accounts.data?.find((a) => a._id === id) ?? { name: "this number" });
     if (!to) {
-      if (confirm(`Remove ${name(from)} from ${u.name}? Their existing chats stay with them.`)) unassign.mutate({ accountId: from, userId: u._id });
-    } else if (!from) {
-      assign.mutate({ accountId: to, userId: u._id });
-    } else if (confirm(`Move ${u.name} from ${name(from)} to ${name(to)}? Their existing chats stay with them and keep replying from ${name(from)}.`)) {
-      assign.mutate({ accountId: to, userId: u._id, move: true });
+      if (confirm(`Remove ${name(from)} from ${u.name}? Its chats stay with the number.`)) unassign.mutate({ accountId: from, userId: u._id });
+      return;
     }
+    // A number has one employee and an employee one number: say what else changes, then do it in one step.
+    const holder = holderOf.get(to);
+    const steps = [holder ? `${name(to)} is taken from ${holder.name}` : "", from ? `${u.name} gives up ${name(from)}` : ""].filter(Boolean);
+    if (steps.length && !confirm(`Give ${name(to)} to ${u.name}? ${steps.join(", and ")}. Chats stay with their number.`)) return;
+    assign.mutate({ accountId: to, userId: u._id, move: !!from, replace: !!holder });
   };
 
   const update = useMutation({
@@ -142,7 +151,7 @@ export function WhatsappView() {
                                   type="button"
                                   className="rounded-full p-0.5 hover:bg-slate-200"
                                   aria-label={`Remove ${e.name} from ${a.name}`}
-                                  onClick={() => confirm(`Remove ${numberLabel(a)} from ${e.name}? Their existing chats stay with them.`) && unassign.mutate({ accountId: a._id, userId: e.id })}
+                                  onClick={() => confirm(`Remove ${numberLabel(a)} from ${e.name}? Its chats stay with the number.`) && unassign.mutate({ accountId: a._id, userId: e.id })}
                                 >
                                   <X className="size-3" />
                                 </button>
@@ -150,15 +159,15 @@ export function WhatsappView() {
                             </span>
                           ))
                         ) : (
-                          <span className="text-xs text-amber-700">No employees on this number</span>
+                          <span className="text-xs text-amber-700">No employee: its chats go to you</span>
                         )}
-                        {isCompanyAdmin && free.length > 0 && (
+                        {isCompanyAdmin && !holderOf.has(a._id) && free.length > 0 && (
                           <SimpleSelect
                             className="h-7 w-44 text-xs"
                             aria-label={`Assign an employee to ${a.name}`}
                             value=""
                             onChange={(v) => v && assign.mutate({ accountId: a._id, userId: v })}
-                            options={[{ value: "", label: "+ Assign employee" }, ...free.map((u) => ({ value: u._id, label: u.name }))]}
+                            options={[{ value: "", label: "+ Assign an employee" }, ...free.map((u) => ({ value: u._id, label: u.name }))]}
                           />
                         )}
                       </div>
@@ -216,7 +225,12 @@ export function WhatsappView() {
                       onChange={(v) => changeEmployeeNumber(u, v)}
                       options={[
                         { value: "", label: "No number" },
-                        ...accounts.data!.filter((a) => !a.company || a.company === u.company?._id).map((a) => ({ value: a._id, label: `${numberLabel(a)}${a.active ? "" : " (off)"}` })),
+                        ...accounts.data!
+                          .filter((a) => !a.company || a.company === u.company?._id)
+                          .map((a) => {
+                            const h = holderOf.get(a._id);
+                            return { value: a._id, label: `${numberLabel(a)}${a.active ? "" : " (off)"}${h && h.id !== u._id ? ` · ${h.name}'s` : ""}` };
+                          }),
                       ]}
                     />
                   </li>
@@ -235,7 +249,7 @@ export function WhatsappView() {
           <span className="font-semibold">24-hour window.</span> Free-text replies are only possible within 24 hours of the customer&apos;s last message.
         </p>
         <p>
-          <span className="font-semibold">Employees.</span> Several employees can share a number, but each employee has one number. Each chat stays with the lead&apos;s owner and replies from its own number.
+          <span className="font-semibold">Employees.</span> Each number belongs to one employee, and each employee has one number. Its chats belong to the number: whoever holds it sees and answers them.
         </p>
         <p>
           <span className="font-semibold">Webhooks.</span> Point your Meta app webhook at <code className="rounded bg-white px-1">/api/webhooks/whatsapp</code> and subscribe to “messages”. See Keys &amp; Credentials.

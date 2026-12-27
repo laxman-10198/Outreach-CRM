@@ -1,10 +1,9 @@
 import { Schema, model, models, type InferSchemaType, type Types } from "mongoose";
 
 /**
- * Which employee sends from which company WhatsApp number.
- * - Many employees may share one number.
- * - An employee has at most one active number: enforced by the unique partial index below, so two admins
- *   assigning at the same moment can't break the rule.
+ * Which employee holds which company WhatsApp number: one to one.
+ * - A number has at most one active employee, and an employee at most one active number. Both are enforced by
+ *   unique partial indexes, so two admins assigning at the same moment can't break the rule.
  * Removed / moved assignments are kept (active: false) as history.
  */
 const waNumberAssignmentSchema = new Schema(
@@ -22,6 +21,7 @@ const waNumberAssignmentSchema = new Schema(
 );
 
 waNumberAssignmentSchema.index({ user: 1 }, { unique: true, partialFilterExpression: { active: true }, name: "one_active_number_per_employee" });
+waNumberAssignmentSchema.index({ whatsappAccount: 1 }, { unique: true, partialFilterExpression: { active: true }, name: "one_active_employee_per_number" });
 waNumberAssignmentSchema.index({ whatsappAccount: 1, active: 1 });
 waNumberAssignmentSchema.index({ company: 1, active: 1 });
 

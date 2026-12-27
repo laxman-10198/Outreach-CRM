@@ -93,14 +93,13 @@ export const leadAssignSchema = z.object({
 
 // ─── WhatsApp inbox ────────────────────────────────────────────────────────
 
-/** Company Admin: put an employee on a number. `move` ends their current number first (otherwise that is refused). */
-export const waNumberEmployeeSchema = z.object({ userId: objectId, move: z.boolean().optional() });
+/** Company Admin: give a number to an employee. `move` frees the employee's current number; `replace` takes this one from its holder. */
+export const waNumberEmployeeSchema = z.object({ userId: objectId, move: z.boolean().optional(), replace: z.boolean().optional() });
 
 export const waConversationQuerySchema = z.object({
   view: z.enum(WA_INBOX_VIEWS).default("all"),
   q: z.string().trim().max(100).optional(),
   inMessages: z.stringbool().optional(),
-  employee: objectId.optional(),
   account: objectId.optional(),
   leadStatus: z.enum(LEAD_STATUSES).optional(),
   from: z.coerce.date().optional(),
@@ -118,8 +117,6 @@ export const waSendSchema = z.discriminatedUnion("type", [
 export const waConversationPatchSchema = z.object({
   archived: z.boolean().optional(),
   read: z.literal(true).optional(),
-  /** null = unassign (admins). Employees may only pass their own id to claim an unassigned chat. */
-  assignedUser: objectId.nullable().optional(),
 });
 
 export const exportSchema = z.object({
@@ -185,11 +182,8 @@ export const emailAccountUpdateSchema = z.object({
   inboxScope: z.enum(["ALL", "LEADS"]).optional(),
 });
 
-/** Which employees may use a company sender (email address or WhatsApp number). */
-export const accountAccessSchema = z.object({
-  access: z.enum(["ALL", "SELECTED"]),
-  allowedUsers: z.array(objectId).max(1000).default([]),
-});
+/** Company Admin: give a mailbox / number to one employee (null = take it away). `move` ends the employee's current one; `replace` takes it from its current holder. */
+export const accountAssigneeSchema = z.object({ userId: objectId.nullable(), move: z.boolean().optional(), replace: z.boolean().optional() });
 
 export const whatsappAccountSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),

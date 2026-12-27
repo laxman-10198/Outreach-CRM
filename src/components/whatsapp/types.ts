@@ -18,7 +18,8 @@ export type ConversationRow = {
   canReply: boolean;
 };
 
-export type ConversationList = { items: ConversationRow[]; total: number; unread: number; page: number; pageSize: number };
+/** `account`: the number being shown (admins switch numbers). `canReply`: false for the Super Admin (read only). */
+export type ConversationList = { items: ConversationRow[]; total: number; unread: number; page: number; pageSize: number; account: string | null; canReply: boolean };
 
 export type ChatMessage = {
   id: string;

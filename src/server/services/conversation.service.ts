@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import type { LeadStatus, WaInboxView, WaMessageType } from "@/lib/constants";
 import { isAdmin, isSuperAdmin, type SessionUser } from "../lib/auth";
+import { whatsappAccountFilter } from "../lib/accounts";
 import { badRequest, forbidden, notFound } from "../lib/errors";
 import { escapeRegex, normalizePhone } from "../lib/normalize";
 import { templateFilter } from "../lib/scope";
@@ -27,11 +28,11 @@ import {
  * Ownership rules:
  * - A chat lives on exactly one business number (the one the customer wrote to or we first wrote from).
  *   Every reply in it goes out from that number: the sender is never chosen by hand, so it can't be the wrong one.
- * - A number can be shared by several employees (WaNumberAssignment). A chat belongs to one employee (`assignedUser`):
- *   the lead's owner. A customer who matches no lead lands in the company's unassigned inbox for the Company Admin.
- *   Reassigning a lead moves its chats; the history stays with the chat. Chats are never handed out at random.
- * - Employees see only their own chats. Company Admins see all of their company's chats; the Super Admin sees all.
- * - An employee moved to another number keeps their existing chats, which keep replying from the chat's own number.
+ * - Each number belongs to one employee (WaNumberAssignment), and its chats belong to the number, like a phone:
+ *   whoever holds the number sees and answers all of its chats. `assignedUser` mirrors the number's employee
+ *   (null while nobody holds it: then the Company Admin answers). Reassigning a lead doesn't move its chats.
+ * - Employees see only their own number's chats. Company Admins switch between their company's numbers and may reply
+ *   as any of them. The Super Admin switches between all numbers but only reads.
  */
 
 type Id = string | Types.ObjectId;
@@ -54,7 +55,8 @@ export async function companyOfAccount(a: { _id?: Types.ObjectId; company?: unkn
 export async function conversationScope(user: SessionUser): Promise<Record<string, unknown>> {
   if (isSuperAdmin(user)) return {};
   if (isAdmin(user)) return { company: oid(user.company!) };
-  return { company: user.company ? oid(user.company) : null, assignedUser: oid(user.id) };
+  const mine = user.company ? await WaNumberAssignment.findOne({ user: oid(user.id), company: oid(user.company), active: true }).select("whatsappAccount").lean() : null;
+  return { company: user.company ? oid(user.company) : null, whatsappAccount: mine ? mine.whatsappAccount : null };
 }
 
 /** Loads a chat the user may see, or 404s (never 403, so ids aren't confirmed). */
@@ -65,10 +67,9 @@ export async function visibleConversation(user: SessionUser, id: string) {
   return c;
 }
 
-/** Admins and the chat's employee may reply. */
-export function canReply(user: SessionUser, c: { assignedUser?: unknown }) {
-  if (isAdmin(user)) return true;
-  return !!c.assignedUser && String(c.assignedUser) === user.id;
+/** Anyone who can see a chat may answer it, except the Super Admin, who only reads. */
+export function canReply(user: SessionUser) {
+  return !isSuperAdmin(user);
 }
 
 /** Who gets live updates for a chat: its employee and the company's admins (the Super Admin gets all). */
@@ -110,10 +111,6 @@ export async function ensureConversation(input: {
     if (!existing.lead && input.lead) {
       set.lead = oid(input.lead);
       if (input.contact) set.contact = oid(input.contact);
-      if (!existing.assignedUser) {
-        const l = await Lead.findById(input.lead).select("owner").lean();
-        if (l?.owner) set.assignedUser = l.owner;
-      }
     }
     if (input.profileName && input.profileName !== existing.profileName) set.profileName = input.profileName;
     if (Object.keys(set).length) await WaConversation.updateOne({ _id: existing._id }, { $set: set });
@@ -123,13 +120,10 @@ export async function ensureConversation(input: {
   const company = await companyOfAccount(account);
   let lead = input.lead ? oid(input.lead) : null;
   let contact = input.contact ? oid(input.contact) : null;
-  let owner: Types.ObjectId | null = null;
-  if (lead) {
-    owner = ((await Lead.findById(lead).select("owner").lean())?.owner as Types.ObjectId) ?? null;
-  } else {
-    const onNumber = (await WaNumberAssignment.find({ whatsappAccount: account._id, active: true }).distinct("user")) as Types.ObjectId[];
-    const found = await findLeadByPhone(company, waId, onNumber);
-    if (found) ({ lead, contact, owner } = found);
+  const holder = ((await WaNumberAssignment.findOne({ whatsappAccount: account._id, active: true }).select("user").lean())?.user as Types.ObjectId) ?? null;
+  if (!lead) {
+    const found = await findLeadByPhone(company, waId, holder ? [holder] : []);
+    if (found) ({ lead, contact } = found);
   }
   try {
     const created = await WaConversation.create({
@@ -140,8 +134,8 @@ export async function ensureConversation(input: {
       profileName: input.profileName,
       lead,
       contact,
-      // The lead's owner; no lead = the company's unassigned inbox (never a random employee).
-      assignedUser: owner ?? null,
+      // The number's employee (null while nobody holds the number: the Company Admin answers).
+      assignedUser: holder,
     });
     return created.toObject();
   } catch (e) {
@@ -338,6 +332,7 @@ export type InboxSendInput =
  */
 export async function sendFromConversation(user: SessionUser, conversationId: string, input: InboxSendInput) {
   const conv = await visibleConversation(user, conversationId);
+  if (!canReply(user)) throw forbidden("The Super Admin can read chats but not reply to them");
 
   if (input.type === "note") {
     // Internal notes are visible to staff only and never sent to the customer.
@@ -346,7 +341,6 @@ export async function sendFromConversation(user: SessionUser, conversationId: st
     return { id: String(note._id) };
   }
 
-  if (!canReply(user, conv)) throw forbidden("This chat is assigned to another employee. Ask an admin to reassign it.");
   const account = await WhatsappAccount.findById(conv.whatsappAccount).select("_id active dailyLimit name").lean();
   if (!account) throw badRequest("This chat's WhatsApp number was removed");
   if (!account.active) throw badRequest("This chat's WhatsApp number is switched off. Turn it on under WhatsApp Settings.");
@@ -430,10 +424,11 @@ export async function sendFromConversation(user: SessionUser, conversationId: st
 
 export async function markConversationRead(user: SessionUser, conversationId: string) {
   const conv = await visibleConversation(user, conversationId);
-  if (!conv.unreadCount) return;
+  // The Super Admin only looks: the chat stays unread for the team.
+  if (!conv.unreadCount || isSuperAdmin(user)) return;
   await WaConversation.updateOne({ _id: conv._id }, { $set: { unreadCount: 0 } });
   // Blue ticks only when the person handling the chat opens it, not when an admin looks in.
-  if (canReply(user, conv) && (!isAdmin(user) || String(conv.assignedUser ?? "") === user.id || !conv.assignedUser)) {
+  if (!isAdmin(user) || String(conv.assignedUser ?? "") === user.id || !conv.assignedUser) {
     const last = await WaMessage.findOne({ conversation: conv._id, direction: "IN" }).sort({ at: -1 }).select("providerMessageId").lean();
     if (last?.providerMessageId) await markWhatsappRead(String(conv.whatsappAccount), last.providerMessageId);
   }
@@ -442,39 +437,9 @@ export async function markConversationRead(user: SessionUser, conversationId: st
 
 export async function setArchived(user: SessionUser, conversationId: string, archived: boolean) {
   const conv = await visibleConversation(user, conversationId);
-  if (!canReply(user, conv)) throw forbidden("Only the assigned employee or an admin can archive this chat");
+  if (!canReply(user)) throw forbidden("The Super Admin can read chats but not change them");
   await WaConversation.updateOne({ _id: conv._id }, archived ? { $set: { status: "ARCHIVED", archivedAt: new Date() } } : { $set: { status: "OPEN" }, $unset: { archivedAt: 1 } });
   await publishChat(conv, "conversation");
-}
-
-/** Assigns a chat (admins only): to anyone active in the chat's company, or back to the unassigned inbox. Returns the previous employee. */
-export async function assignConversation(user: SessionUser, conversationId: string, userId: string | null) {
-  if (!isAdmin(user)) throw forbidden("Only an admin can reassign chats");
-  const conv = await visibleConversation(user, conversationId);
-  if (userId) {
-    if (!Types.ObjectId.isValid(userId)) throw badRequest("Pick an employee");
-    const target = await User.findOne({ _id: userId, active: true, role: { $ne: "SUPER_ADMIN" }, ...(conv.company ? { company: conv.company } : {}) }).select("_id name").lean();
-    if (!target) throw badRequest("Pick an active employee from this company");
-  }
-  await WaConversation.updateOne({ _id: conv._id }, { $set: { assignedUser: userId ? oid(userId) : null } });
-  const previous = conv.assignedUser ? String(conv.assignedUser) : null;
-  if (userId && userId !== user.id) {
-    await notify([userId], {
-      type: "CONVERSATION_ASSIGNED",
-      title: `WhatsApp chat assigned to you`,
-      body: `${conv.profileName ?? conv.waId} — by ${user.name}`,
-      link: `/whatsapp-inbox?c=${conv._id}`,
-    });
-  }
-  // Both the old and the new employee refresh (the old one loses it from their list).
-  await publishChat({ ...conv, assignedUser: userId }, "conversation", [previous]);
-  return { previous };
-}
-
-/** When leads change owner, their chats follow (history is kept on the chat). */
-export async function moveConversationsWithLeads(leadIds: Id[], newOwner: Id) {
-  if (!leadIds.length) return;
-  await WaConversation.updateMany({ lead: { $in: leadIds.map(oid) } }, { $set: { assignedUser: oid(newOwner) } });
 }
 
 // ─── Listing ──────────────────────────────────────────────────────────────
@@ -484,7 +449,6 @@ export type ConversationQuery = {
   q?: string;
   /** Also search message text. */
   inMessages?: boolean;
-  employee?: string;
   account?: string;
   leadStatus?: LeadStatus;
   from?: Date;
@@ -493,20 +457,29 @@ export type ConversationQuery = {
   pageSize: number;
 };
 
+/** The number an admin is looking at: the one asked for if they may see it, else their first number. */
+async function currentNumber(user: SessionUser, wanted?: string) {
+  const filter = await whatsappAccountFilter(user);
+  if (wanted && Types.ObjectId.isValid(wanted)) {
+    const ok = await WhatsappAccount.exists({ $and: [{ _id: oid(wanted) }, filter] });
+    if (ok) return oid(wanted);
+  }
+  return ((await WhatsappAccount.findOne(filter).sort({ createdAt: 1 }).select("_id").lean())?._id as Types.ObjectId) ?? null;
+}
+
 export async function listConversations(user: SessionUser, query: ConversationQuery) {
   const scope = await conversationScope(user);
   const and: Record<string, unknown>[] = [scope];
   const view: Record<WaInboxView, Record<string, unknown>> = {
     all: { status: "OPEN" },
     unread: { status: "OPEN", unreadCount: { $gt: 0 } },
-    mine: { status: "OPEN", assignedUser: oid(user.id) },
-    unassigned: { status: "OPEN", assignedUser: null },
     archived: { status: "ARCHIVED" },
   };
   and.push(view[query.view]);
 
-  if (query.employee && Types.ObjectId.isValid(query.employee) && isAdmin(user)) and.push({ assignedUser: oid(query.employee) });
-  if (query.account && Types.ObjectId.isValid(query.account)) and.push({ whatsappAccount: oid(query.account) });
+  // Admins look at one number at a time (the one picked, else the first), like switching phones.
+  const current = isAdmin(user) ? await currentNumber(user, query.account) : null;
+  if (isAdmin(user)) and.push({ whatsappAccount: current ?? null });
   if (query.from || query.to) {
     and.push({ lastMessageAt: { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) } });
   }
@@ -546,9 +519,11 @@ export async function listConversations(user: SessionUser, query: ConversationQu
     WaConversation.countDocuments({ $and: [scope, { status: "OPEN", unreadCount: { $gt: 0 } }] }),
   ]);
   return {
-    items: items.map((c) => ({ ...shapeConversation(c), canReply: canReply(user, c) })),
+    items: items.map((c) => ({ ...shapeConversation(c), canReply: canReply(user) })),
     total,
     unread,
+    account: current ? String(current) : null,
+    canReply: canReply(user),
     page: query.page,
     pageSize: query.pageSize,
   };
@@ -599,7 +574,7 @@ export async function conversationDetail(user: SessionUser, id: string, before?:
   const lead = full!.lead as unknown as { _id: Types.ObjectId; name: string; status: string; email?: string; phone?: string; city?: string } | null;
   const contact = full!.contact ? await Contact.findById(full!.contact).select("whatsappOptOut whatsappOptInAt whatsappOptInSource").lean() : null;
   return {
-    conversation: { ...shapeConversation(full as never), canReply: canReply(user, c) },
+    conversation: { ...shapeConversation(full as never), canReply: canReply(user) },
     lead: lead ? { id: String(lead._id), name: lead.name, status: lead.status, email: lead.email ?? null, phone: lead.phone ?? null, city: lead.city ?? null } : null,
     consent: {
       optedOut: await isOptedOut(c.company, c.waId),

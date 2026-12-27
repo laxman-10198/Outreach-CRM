@@ -6,7 +6,6 @@ import { badRequest } from "../lib/errors";
 import { ownerFilter } from "../lib/scope";
 import { roundRobin } from "../lib/whatsapp-rules";
 import { Activity, CampaignMessage, Company, FollowUp, InboxMessage, Lead, User } from "../models";
-import { moveConversationsWithLeads } from "./conversation.service";
 import { notify } from "./notification.service";
 
 /**
@@ -80,7 +79,7 @@ export async function assignLeads(
   }
 
   for (const [userId, ids] of byTarget) {
-    await moveConversationsWithLeads(ids, userId);
+    // WhatsApp chats and email stay with the number / mailbox they came in on (it belongs to one employee).
     await notify([userId], {
       type: "LEAD_ASSIGNED",
       title: ids.length === 1 ? "A lead was assigned to you" : `${ids.length} leads were assigned to you`,

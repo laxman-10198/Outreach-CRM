@@ -153,16 +153,13 @@ export type EmailAccountRow = {
   sentToday?: number;
   /** Reading lead replies into the Inbox. */
   inbox?: { enabled?: boolean; scope?: "ALL" | "LEADS"; lastSyncAt?: string; error?: string };
-  /** Added by a Super Admin (shared with users on "Super Admin's keys"). */
-  shared?: boolean;
   mine?: boolean;
   canManage?: boolean;
-  /** A sender the Company Admin added: they choose which employees may use it. */
-  shareable?: boolean;
   company?: string | null;
-  /** Only for those who manage it. */
-  access?: "ALL" | "SELECTED";
-  allowedUsers?: string[];
+  /** The one employee who uses this mailbox. */
+  assignee?: { id: string; name: string } | null;
+  /** Employees only see their own mailbox: always true for them. */
+  assignedToMe?: boolean;
 };
 
 /** Automatic WhatsApp replies for one number: a greeting for first-time customers and an answer per menu number. */
@@ -183,12 +180,8 @@ export type WhatsappAccountRow = {
   status: "CONNECTED" | "ERROR";
   lastError?: string;
   sentToday?: number;
-  /** Added by a Super Admin (shared with users on "Super Admin's keys"). */
-  shared?: boolean;
   mine?: boolean;
   canManage?: boolean;
-  /** A sender the Company Admin added: they choose which employees may use it. */
-  shareable?: boolean;
   company?: string | null;
   autoReply?: WaAutoReply;
 };

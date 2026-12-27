@@ -110,15 +110,14 @@ describe("WhatsApp inbox, end to end", () => {
     assert.ok(await M.Notification.exists({ user: ids.empA, type: "WHATSAPP_MESSAGE" }));
   });
 
-  it("puts an unknown customer's chat in the admin's unassigned inbox", async () => {
+  it("gives an unknown customer's chat to the number's employee", async () => {
     await C.recordInbound(await account(ids.n2), msg("15559990000", "wamid.in.2", "Price?"));
     const conv = await M.WaConversation.findOne({ whatsappAccount: ids.n2 }).lean();
-    assert.equal(conv!.assignedUser, null);
+    assert.equal(String(conv!.assignedUser), ids.empB);
     assert.equal(conv!.lead, null);
     ids.conv2 = String(conv!._id);
-    assert.ok(await M.Notification.exists({ user: ids.admin, type: "WHATSAPP_MESSAGE" }));
-    assert.equal(await M.Notification.exists({ user: ids.empB, type: "WHATSAPP_MESSAGE" }), null);
-    await assert.rejects(C.visibleConversation(empB, ids.conv2), /not found/i);
+    assert.ok(await M.Notification.exists({ user: ids.empB, type: "WHATSAPP_MESSAGE" }));
+    await assert.rejects(C.visibleConversation(empA, ids.conv2), /not found/i);
   });
 
   it("isolates chats between employees and companies", async () => {
@@ -128,8 +127,9 @@ describe("WhatsApp inbox, end to end", () => {
     await assert.rejects(C.visibleConversation(outsider, ids.conv1), /not found/i);
     const listA = await C.listConversations(empA, { view: "all", page: 1, pageSize: 30 });
     assert.deepEqual(listA.items.map((c) => c.id), [ids.conv1]);
-    const listAdmin = await C.listConversations(admin, { view: "all", page: 1, pageSize: 30 });
-    assert.equal(listAdmin.total, 2);
+    // Admins see one number at a time.
+    assert.deepEqual((await C.listConversations(admin, { view: "all", page: 1, pageSize: 30, account: ids.n1 })).items.map((c) => c.id), [ids.conv1]);
+    assert.deepEqual((await C.listConversations(admin, { view: "all", page: 1, pageSize: 30, account: ids.n2 })).items.map((c) => c.id), [ids.conv2]);
   });
 
   it("replies from the chat's own number and logs it on the lead", async () => {
@@ -163,14 +163,14 @@ describe("WhatsApp inbox, end to end", () => {
     await assert.rejects(C.sendFromConversation(empA, ids.conv1, { type: "text", text: "late" }), /24-hour window/);
   });
 
-  it("moves the lead's chat with it on reassignment and notifies the new owner", async () => {
+  it("reassigns the lead but leaves its chat on the number", async () => {
     const r = await assignLeads(null, admin, { ids: [ids.lead], userIds: [ids.empB], mode: "single" });
     assert.equal(r.assigned, 1);
     const conv = await M.WaConversation.findById(ids.conv1).lean();
-    assert.equal(String(conv!.assignedUser), ids.empB);
+    assert.equal(String(conv!.assignedUser), ids.empA, "the chat belongs to Number A's employee");
     assert.ok(await M.Notification.exists({ user: ids.empB, type: "LEAD_ASSIGNED" }));
-    await assert.rejects(C.visibleConversation(empA, ids.conv1), /not found/i);
-    await assert.doesNotReject(C.visibleConversation(empB, ids.conv1));
+    await assert.doesNotReject(C.visibleConversation(empA, ids.conv1));
+    await assert.rejects(C.visibleConversation(empB, ids.conv1), /not found/i);
     assert.ok(await M.Activity.exists({ lead: ids.lead, type: "LEAD_ASSIGNED" }));
   });
 
@@ -182,11 +182,11 @@ describe("WhatsApp inbox, end to end", () => {
     const stop = msg("15550001111", "wamid.in.3", "STOP");
     await C.recordInbound(await account(ids.n1), stop);
     await handleWhatsappInbound(stop, new Set([ids.admin, ids.empA, ids.empB]));
-    await assert.rejects(C.sendFromConversation(empB, ids.conv1, { type: "text", text: "?" }), /opted out/i);
+    await assert.rejects(C.sendFromConversation(empA, ids.conv1, { type: "text", text: "?" }), /opted out/i);
     const start = msg("15550001111", "wamid.in.4", "START");
     await C.recordInbound(await account(ids.n1), start);
     await handleWhatsappInbound(start, new Set([ids.admin, ids.empA, ids.empB]));
-    await assert.doesNotReject(C.sendFromConversation(empB, ids.conv1, { type: "text", text: "Welcome back" }));
+    await assert.doesNotReject(C.sendFromConversation(empA, ids.conv1, { type: "text", text: "Welcome back" }));
   });
 });
 

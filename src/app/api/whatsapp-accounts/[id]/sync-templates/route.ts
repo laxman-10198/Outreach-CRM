@@ -2,7 +2,7 @@ import { authed } from "@/server/lib/api";
 import { assertCanUseWhatsappNumber } from "@/server/lib/accounts";
 import { audit } from "@/server/lib/audit";
 import { templateCompany } from "@/server/lib/scope";
-import { Template, WhatsappAccount } from "@/server/models";
+import { Template } from "@/server/models";
 import { fetchMetaTemplates } from "@/server/services/whatsapp.service";
 import { countWhatsappParams } from "@/server/services/template.service";
 

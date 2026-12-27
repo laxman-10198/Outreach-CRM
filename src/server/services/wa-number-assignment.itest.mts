@@ -1,6 +1,7 @@
 /**
- * Acceptance tests: several employees share a WhatsApp number, each employee has one number, and chats stay with the
- * lead's employee. Real MongoDB and Redis; only the calls to Meta's Graph API are stubbed.
+ * Acceptance tests: one employee per WhatsApp number / mailbox and one per employee; messages belong to the number or
+ * mailbox; admins look at one account at a time; the Super Admin only reads.
+ * Real MongoDB and Redis; only the calls to Meta's Graph API are stubbed.
  *
  *   npm run test:integration (needs MongoDB + Redis)
  */
@@ -26,18 +27,22 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 const { default: mongoose } = await import("mongoose");
 const { connectDB } = await import("../lib/db");
 const { encrypt } = await import("../lib/crypto");
-const { assertCanUseWhatsappNumber, whatsappAccountFilter } = await import("../lib/accounts");
+const { accountFilter, assertCanUseAccount, assertCanUseWhatsappNumber, whatsappAccountFilter } = await import("../lib/accounts");
+const { canSeeInbox, currentMailbox } = await import("../lib/inbox-scope");
 const M = await import("../models");
 const C = await import("./conversation.service");
 const W = await import("./wa-assignment.service");
+const E = await import("./mailbox-assignment.service");
 const { assignLeads } = await import("./assignment.service");
 type SessionUser = import("../lib/auth").SessionUser;
 
 const ids = {} as Record<string, string>;
-const users = {} as Record<"admin" | "empA" | "empB" | "empC" | "adminB" | "empX", SessionUser>;
+const users = {} as Record<"superAdmin" | "admin" | "empA" | "empB" | "empC" | "adminB" | "empX", SessionUser>;
 const msg = (from: string, id: string, text: string) => ({ from, id, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: text } });
 const account = (id: string) => M.WhatsappAccount.findById(id).lean().then((a) => a!);
 const notified = (user: string, conv: string) => M.Notification.exists({ user, key: `wa:${conv}` }).then(Boolean);
+const chatOf = (n: string, waId: string) => M.WaConversation.findOne({ whatsappAccount: n, waId }).lean().then((c) => c!);
+const list = (u: SessionUser, account?: string) => C.listConversations(u, { view: "all", page: 1, pageSize: 30, account });
 
 before(async () => {
   await connectDB();
@@ -45,23 +50,22 @@ before(async () => {
   await Promise.all(Object.values(M).filter((m) => typeof m === "function" && "syncIndexes" in m).map((m) => (m as { syncIndexes: () => Promise<unknown> }).syncIndexes()));
 
   const [coA, coB] = await M.Company.create([{ name: "Company A" }, { name: "Company B" }]);
-  const mk = (name: string, role: "COMPANY_ADMIN" | "USER", c: typeof coA) =>
-    M.User.create({ name, email: `${name}@test.local`, passwordHash: "x", role, company: c._id, features: ["whatsapp", "leads"] as ("whatsapp" | "leads")[] });
+  const mk = (name: string, role: "SUPER_ADMIN" | "COMPANY_ADMIN" | "USER", c: typeof coA | null) =>
+    M.User.create({ name, email: `${name}@test.local`, passwordHash: "x", role, company: c?._id ?? null, features: ["whatsapp", "leads", "email"] as ("whatsapp" | "leads" | "email")[] });
+  const sa = await mk("superAdmin", "SUPER_ADMIN", null);
   const admin = await mk("admin", "COMPANY_ADMIN", coA);
   const [empA, empB, empC] = await Promise.all([mk("empA", "USER", coA), mk("empB", "USER", coA), mk("empC", "USER", coA)]);
   const adminB = await mk("adminB", "COMPANY_ADMIN", coB);
   const empX = await mk("empX", "USER", coB);
-  Object.assign(ids, {
-    coA: String(coA._id), coB: String(coB._id),
-    admin: String(admin._id), empA: String(empA._id), empB: String(empB._id), empC: String(empC._id), adminB: String(adminB._id), empX: String(empX._id),
-  });
+  for (const [k, v] of Object.entries({ coA, coB, sa, admin, empA, empB, empC, adminB, empX })) ids[k] = String(v._id);
 
   const membersA = [ids.admin, ids.empA, ids.empB, ids.empC];
   const membersB = [ids.adminB, ids.empX];
-  const session = (id: string, role: SessionUser["role"], company: string, members: string[], adminId: string): SessionUser => ({
-    id, name: id, email: `${id}@test.local`, role, features: ["whatsapp", "leads"], credentialMode: "SHARED",
+  const session = (id: string, role: SessionUser["role"], company: string | null, members: string[], adminId: string | null): SessionUser => ({
+    id, name: id, email: `${id}@test.local`, role, features: ["whatsapp", "leads", "email"], credentialMode: "SHARED",
     company, companyName: "Co", companyAdminId: adminId, memberIds: members,
   });
+  users.superAdmin = session(ids.sa, "SUPER_ADMIN", null, [], null);
   users.admin = session(ids.admin, "COMPANY_ADMIN", ids.coA, membersA, ids.admin);
   users.empA = session(ids.empA, "USER", ids.coA, membersA, ids.admin);
   users.empB = session(ids.empB, "USER", ids.coA, membersA, ids.admin);
@@ -76,6 +80,14 @@ before(async () => {
     { name: "Number 3", phoneNumberId: "PN_3", wabaId: "WABA_B", accessToken: token, createdBy: adminB._id, company: coB._id },
   ]);
   Object.assign(ids, { n1: String(n1._id), n2: String(n2._id), n3: String(n3._id) });
+
+  const creds = encrypt("{}");
+  const [m1, m2, m3] = await M.EmailAccount.create([
+    { type: "SMTP", email: "one@a.test", credentials: creds, createdBy: admin._id },
+    { type: "SMTP", email: "two@a.test", credentials: creds, createdBy: admin._id },
+    { type: "SMTP", email: "three@b.test", credentials: creds, createdBy: adminB._id },
+  ]);
+  Object.assign(ids, { m1: String(m1._id), m2: String(m2._id), m3: String(m3._id) });
 
   const lead = async (name: string, phone: string, owner: typeof empA) => {
     const biz = await M.Business.create({ name, normalizedPhone: phone });
@@ -96,147 +108,197 @@ after(async () => {
   g.__rtSub?.disconnect();
 });
 
-describe("WhatsApp number assignments", () => {
-  it("1. assigns Number 1 to Employee A", async () => {
-    const r = await W.assignNumber(users.admin, ids.n1, ids.empA);
-    assert.deepEqual(r, { previousAccountId: null, accountId: ids.n1 });
-    assert.equal(String(await W.activeNumberOf(ids.empA)), ids.n1);
+describe("WhatsApp numbers: one employee each", () => {
+  it("assigns Number 1 to Employee A", async () => {
+    assert.deepEqual(await W.assignNumber(users.admin, ids.n1, ids.empA), { previousAccountId: null, accountId: ids.n1 });
     assert.ok(await M.Notification.exists({ user: ids.empA, type: "NUMBER_ASSIGNED" }));
   });
 
-  it("2. assigns the same Number 1 to Employee B too", async () => {
-    await W.assignNumber(users.admin, ids.n1, ids.empB);
-    const on = (await W.assignmentsByNumber([ids.n1])).get(ids.n1)!.map((e) => e.name).sort();
-    assert.deepEqual(on, ["empA", "empB"]);
-  });
-
-  it("3. refuses Number 2 for Employee A while Number 1 is active", async () => {
-    await assert.rejects(W.assignNumber(users.admin, ids.n2, ids.empA), /only one WhatsApp number/);
-    await assert.rejects(W.assignNumber(users.admin, ids.n1, ids.empA), /already on this number/);
-    assert.equal(String(await W.activeNumberOf(ids.empA)), ids.n1);
-  });
-
-  it("4. assigns Number 2 to Employee A after removing Number 1, and keeps the history", async () => {
-    await W.removeAssignment(users.admin, ids.n1, ids.empA);
+  it("refuses to share Number 1 with Employee B, unless it is taken from A", async () => {
+    await assert.rejects(W.assignNumber(users.admin, ids.n1, ids.empB), /belongs to empA/);
+    await W.assignNumber(users.admin, ids.n1, ids.empB, { replace: true });
     assert.equal(await W.activeNumberOf(ids.empA), null);
-    await W.assignNumber(users.admin, ids.n2, ids.empA);
-    assert.equal(String(await W.activeNumberOf(ids.empA)), ids.n2);
-    // Move back to Number 1 in one step (for the chat tests below).
-    const r = await W.assignNumber(users.admin, ids.n1, ids.empA, { move: true });
-    assert.deepEqual(r, { previousAccountId: ids.n2, accountId: ids.n1 });
-    assert.equal(await M.WaNumberAssignment.countDocuments({ user: ids.empA }), 3);
-    assert.equal(await M.WaNumberAssignment.countDocuments({ user: ids.empA, active: true }), 1);
+    assert.equal(String(await W.activeNumberOf(ids.empB)), ids.n1);
+    await W.assignNumber(users.admin, ids.n1, ids.empA, { replace: true });
   });
 
-  it("never gives one employee two numbers, even when two admins assign at the same moment", async () => {
-    const results = await Promise.allSettled([W.assignNumber(users.admin, ids.n1, ids.empC), W.assignNumber(users.admin, ids.n2, ids.empC)]);
-    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-    assert.equal(await M.WaNumberAssignment.countDocuments({ user: ids.empC, active: true }), 1);
-    // And the database itself refuses a second active row.
-    await assert.rejects(M.WaNumberAssignment.create({ company: ids.coA, whatsappAccount: ids.n2, user: ids.empC }), /E11000/);
-    await M.WaNumberAssignment.updateMany({ user: ids.empC }, { $set: { active: false } });
-  });
-
-  it("11. keeps numbers inside their company", async () => {
-    await assert.rejects(W.assignNumber(users.admin, ids.n1, ids.empX), /from this number's company/, "Company A admin can't put Company B's employee on Number 1");
-    await assert.rejects(W.assignNumber(users.adminB, ids.n1, ids.empX), /not found/i, "Company B admin can't see Number 1");
-    await W.assignNumber(users.adminB, ids.n3, ids.empX);
-    await assert.rejects(assertCanUseWhatsappNumber(users.empX, ids.n1), /only send from the WhatsApp number assigned to you/);
-    assert.equal(await M.WhatsappAccount.countDocuments(await whatsappAccountFilter(users.adminB)), 1, "Company B admin lists only Number 3");
-  });
-
-  it("lets an employee send only from their own number", async () => {
-    await assert.doesNotReject(assertCanUseWhatsappNumber(users.empA, ids.n1));
-    await assert.rejects(assertCanUseWhatsappNumber(users.empA, ids.n2), /only send from the WhatsApp number assigned to you/);
-    await assert.rejects(assertCanUseWhatsappNumber(users.empC, ids.n1), /No WhatsApp number is assigned to you/);
-    await assert.doesNotReject(assertCanUseWhatsappNumber(users.admin, ids.n2), "a Company Admin may use any company number");
-    const listA = await M.WhatsappAccount.find(await whatsappAccountFilter(users.empA)).lean();
-    assert.deepEqual(listA.map((a) => String(a._id)), [ids.n1]);
-  });
-});
-
-describe("Chats on a shared number", () => {
-  it("5. Employee A messages Lead 101 from Number 1", async () => {
-    await C.mirrorSentCampaignMessage({ accountId: ids.n1, to: "+15550000101", leadId: ids.lead101, providerMessageId: "wamid.a.1", campaignMessageId: new mongoose.Types.ObjectId(), sentBy: ids.empA, type: "text", text: "Hello from A" });
-    const conv = await M.WaConversation.findOne({ whatsappAccount: ids.n1, waId: "+15550000101" }).lean();
-    assert.equal(String(conv!.assignedUser), ids.empA);
-    assert.equal(String(conv!.lead), ids.lead101);
-    ids.conv101 = String(conv!._id);
-  });
-
-  it("6. Lead 101's reply reaches only Employee A", async () => {
-    await M.Notification.deleteMany({});
-    assert.equal(await C.recordInbound(await account(ids.n1), msg("15550000101", "wamid.in.101", "Hi A")), true);
-    assert.equal(await notified(ids.empA, ids.conv101), true);
-    assert.equal(await notified(ids.empB, ids.conv101), false);
-  });
-
-  it("7. Employee B messages Lead 202 from the same Number 1", async () => {
-    await C.mirrorSentCampaignMessage({ accountId: ids.n1, to: "+15550000202", leadId: ids.lead202, providerMessageId: "wamid.b.1", campaignMessageId: new mongoose.Types.ObjectId(), sentBy: ids.empB, type: "text", text: "Hello from B" });
-    const conv = await M.WaConversation.findOne({ whatsappAccount: ids.n1, waId: "+15550000202" }).lean();
-    assert.equal(String(conv!.assignedUser), ids.empB);
-    ids.conv202 = String(conv!._id);
-  });
-
-  it("8. Lead 202's reply reaches only Employee B", async () => {
-    await M.Notification.deleteMany({});
-    await C.recordInbound(await account(ids.n1), msg("15550000202", "wamid.in.202", "Hi B"));
-    assert.equal(await notified(ids.empB, ids.conv202), true);
-    assert.equal(await notified(ids.empA, ids.conv202), false);
-  });
-
-  it("9. Employee A can't open, list or reply to Employee B's chat", async () => {
-    await assert.rejects(C.visibleConversation(users.empA, ids.conv202), /not found/i);
-    await assert.rejects(C.sendFromConversation(users.empA, ids.conv202, { type: "text", text: "hi" }), /not found/i);
-    await assert.rejects(C.assignConversation(users.empA, ids.conv202, ids.empA), /Only an admin/);
-    const listA = await C.listConversations(users.empA, { view: "all", page: 1, pageSize: 30 });
-    assert.deepEqual(listA.items.map((c) => c.id), [ids.conv101]);
-    const listAdmin = await C.listConversations(users.admin, { view: "all", page: 1, pageSize: 30 });
-    assert.equal(listAdmin.total, 2);
-    await assert.rejects(C.visibleConversation(users.empX, ids.conv101), /not found/i, "other company");
-  });
-
-  it("sends an unknown customer to the Company Admin's unassigned inbox", async () => {
-    await M.Notification.deleteMany({});
-    await C.recordInbound(await account(ids.n1), msg("15550009999", "wamid.in.unknown", "Who is this?"));
-    const conv = await M.WaConversation.findOne({ whatsappAccount: ids.n1, waId: "+15550009999" }).lean();
-    assert.equal(conv!.assignedUser, null);
-    assert.equal(await notified(ids.admin, String(conv!._id)), true);
-    assert.equal(await notified(ids.empA, String(conv!._id)), false);
-    assert.equal(await notified(ids.empB, String(conv!._id)), false);
-    await assert.rejects(C.visibleConversation(users.empA, String(conv!._id)), /not found/i);
-    const unassigned = await C.listConversations(users.admin, { view: "unassigned", page: 1, pageSize: 30 });
-    assert.deepEqual(unassigned.items.map((c) => c.id), [String(conv!._id)]);
-  });
-
-  it("lets Employee A keep replying on Number 1 after being moved to Number 2", async () => {
+  it("refuses a second number for Employee A, unless they are moved", async () => {
+    await assert.rejects(W.assignNumber(users.admin, ids.n2, ids.empA), /only one WhatsApp number/);
     await W.assignNumber(users.admin, ids.n2, ids.empA, { move: true });
-    sent.length = 0;
-    await C.sendFromConversation(users.empA, ids.conv101, { type: "text", text: "Still here" });
-    assert.match(sent[0].url, /\/PN_1\/messages$/, "the chat keeps its own number");
+    assert.equal(String(await W.activeNumberOf(ids.empA)), ids.n2);
+    assert.equal(await M.WaNumberAssignment.countDocuments({ whatsappAccount: ids.n1, active: true }), 0, "Number 1 is free again");
     await W.assignNumber(users.admin, ids.n1, ids.empA, { move: true });
   });
 
-  it("10. after Lead 101 moves from A to B, its replies go to B", async () => {
-    await assignLeads(null, users.admin, { ids: [ids.lead101], userIds: [ids.empB], mode: "single" });
-    assert.equal(String((await M.WaConversation.findById(ids.conv101).lean())!.assignedUser), ids.empB);
+  it("changes nothing when a request is refused", async () => {
+    await W.assignNumber(users.admin, ids.n2, ids.empB);
+    // empA already has Number 1, so this is refused, and Number 2 must stay with empB.
+    await assert.rejects(W.assignNumber(users.admin, ids.n2, ids.empA, { replace: true }), /only one WhatsApp number/);
+    assert.equal(String(await W.activeNumberOf(ids.empB)), ids.n2);
+  });
+
+  it("holds under concurrent requests, enforced by the database", async () => {
+    await W.removeAssignment(users.admin, ids.n2, ids.empB);
+    const race = await Promise.allSettled([W.assignNumber(users.admin, ids.n2, ids.empB), W.assignNumber(users.admin, ids.n2, ids.empC)]);
+    assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(await M.WaNumberAssignment.countDocuments({ whatsappAccount: ids.n2, active: true }), 1);
+    await assert.rejects(M.WaNumberAssignment.create({ company: ids.coA, whatsappAccount: ids.n2, user: ids.empA }), /E11000/);
+    await M.WaNumberAssignment.updateMany({ whatsappAccount: ids.n2 }, { $set: { active: false } });
+    await W.assignNumber(users.admin, ids.n2, ids.empB);
+  });
+
+  it("keeps numbers inside their company", async () => {
+    await assert.rejects(W.assignNumber(users.admin, ids.n1, ids.empX), /from this number's company/);
+    await assert.rejects(W.assignNumber(users.adminB, ids.n1, ids.empX), /not found/i);
+    await W.assignNumber(users.adminB, ids.n3, ids.empX);
+    await assert.rejects(assertCanUseWhatsappNumber(users.empX, ids.n1), /only send from the WhatsApp number assigned to you/);
+  });
+
+  it("lets employees send only from their own number, admins from any company number, and the Super Admin from none", async () => {
+    await assert.doesNotReject(assertCanUseWhatsappNumber(users.empA, ids.n1));
+    await assert.rejects(assertCanUseWhatsappNumber(users.empA, ids.n2), /only send from the WhatsApp number assigned to you/);
+    await assert.rejects(assertCanUseWhatsappNumber(users.empC, ids.n1), /No WhatsApp number is assigned to you/);
+    await assert.doesNotReject(assertCanUseWhatsappNumber(users.admin, ids.n2));
+    await assert.rejects(assertCanUseWhatsappNumber(users.superAdmin, ids.n1), /can read messages but not send/);
+    assert.equal(await M.WhatsappAccount.countDocuments(await whatsappAccountFilter(users.superAdmin)), 3);
+  });
+});
+
+describe("WhatsApp chats belong to their number", () => {
+  it("routes replies to the number's employee only", async () => {
+    await C.mirrorSentCampaignMessage({ accountId: ids.n1, to: "+15550000101", leadId: ids.lead101, providerMessageId: "wamid.a.1", campaignMessageId: new mongoose.Types.ObjectId(), sentBy: ids.empA, type: "text", text: "Hi from A" });
+    await C.mirrorSentCampaignMessage({ accountId: ids.n2, to: "+15550000202", leadId: ids.lead202, providerMessageId: "wamid.b.1", campaignMessageId: new mongoose.Types.ObjectId(), sentBy: ids.empB, type: "text", text: "Hi from B" });
+    ids.c101 = String((await chatOf(ids.n1, "+15550000101"))._id);
+    ids.c202 = String((await chatOf(ids.n2, "+15550000202"))._id);
     await M.Notification.deleteMany({});
-    await C.recordInbound(await account(ids.n1), msg("15550000101", "wamid.in.101b", "Anyone there?"));
-    assert.equal(await notified(ids.empB, ids.conv101), true);
-    assert.equal(await notified(ids.empA, ids.conv101), false);
-    await assert.rejects(C.visibleConversation(users.empA, ids.conv101), /not found/i);
-    assert.equal(await M.WaMessage.countDocuments({ conversation: ids.conv101 }), 4, "history kept: 2 sent, 2 received");
+    await C.recordInbound(await account(ids.n1), msg("15550000101", "wamid.in.101", "Hi A"));
+    await C.recordInbound(await account(ids.n2), msg("15550000202", "wamid.in.202", "Hi B"));
+    assert.equal(await notified(ids.empA, ids.c101), true);
+    assert.equal(await notified(ids.empB, ids.c101), false);
+    assert.equal(await notified(ids.empB, ids.c202), true);
+    assert.equal(await notified(ids.empA, ids.c202), false);
   });
 
-  it("12. ignores a duplicate webhook", async () => {
-    const before = await M.WaMessage.countDocuments({ conversation: ids.conv202 });
-    assert.equal(await C.recordInbound(await account(ids.n1), msg("15550000202", "wamid.in.202", "Hi B")), false);
-    assert.equal(await M.WaMessage.countDocuments({ conversation: ids.conv202 }), before);
-    assert.equal(await M.WaConversation.countDocuments({ whatsappAccount: ids.n1, waId: "+15550000202" }), 1);
+  it("gives a new customer's chat to the number's employee", async () => {
+    await M.Notification.deleteMany({});
+    await C.recordInbound(await account(ids.n1), msg("15550009999", "wamid.in.new", "Hello?"));
+    const c = await chatOf(ids.n1, "+15550009999");
+    assert.equal(String(c.assignedUser), ids.empA);
+    assert.equal(await notified(ids.empA, String(c._id)), true);
   });
 
-  it("ends a number's assignments when the number is removed", async () => {
+  it("isolates employees: each sees only their own number's chats", async () => {
+    await assert.rejects(C.visibleConversation(users.empA, ids.c202), /not found/i);
+    await assert.rejects(C.sendFromConversation(users.empA, ids.c202, { type: "text", text: "hi" }), /not found/i);
+    assert.deepEqual((await list(users.empB)).items.map((c) => c.id), [ids.c202]);
+    assert.equal((await list(users.empA)).total, 2);
+    await assert.rejects(C.visibleConversation(users.empX, ids.c101), /not found/i, "other company");
+  });
+
+  it("shows admins one number at a time", async () => {
+    const first = await list(users.admin);
+    assert.equal(first.account, ids.n1, "defaults to the first number");
+    assert.equal(first.total, 2);
+    const second = await list(users.admin, ids.n2);
+    assert.deepEqual(second.items.map((c) => c.id), [ids.c202]);
+    assert.equal((await list(users.admin, ids.n3)).account, ids.n1, "another company's number isn't available");
+    const sa = await list(users.superAdmin, ids.n3);
+    assert.equal(sa.account, ids.n3, "the Super Admin can switch to any number");
+    assert.equal(sa.canReply, false);
+  });
+
+  it("lets the Company Admin reply as an employee's number", async () => {
+    sent.length = 0;
+    await C.sendFromConversation(users.admin, ids.c202, { type: "text", text: "Admin here" });
+    assert.match(sent[0].url, /\/PN_2\/messages$/);
+  });
+
+  it("keeps the Super Admin read-only", async () => {
+    await assert.rejects(C.sendFromConversation(users.superAdmin, ids.c202, { type: "text", text: "x" }), /can read chats but not reply/);
+    await assert.rejects(C.sendFromConversation(users.superAdmin, ids.c202, { type: "note", text: "x" }), /can read chats but not reply/);
+    await assert.rejects(C.setArchived(users.superAdmin, ids.c202, true), /can read chats but not change/);
+    const before = (await M.WaConversation.findById(ids.c202).lean())!.unreadCount;
+    await C.markConversationRead(users.superAdmin, ids.c202);
+    assert.equal((await M.WaConversation.findById(ids.c202).lean())!.unreadCount, before, "stays unread for the employee");
+    assert.equal((await C.conversationDetail(users.superAdmin, ids.c202)).conversation.canReply, false);
+  });
+
+  it("keeps chats on the number when a lead is reassigned", async () => {
+    await assignLeads(null, users.admin, { ids: [ids.lead101], userIds: [ids.empB], mode: "single" });
+    assert.equal(String((await M.WaConversation.findById(ids.c101).lean())!.assignedUser), ids.empA);
+    await assert.doesNotReject(C.visibleConversation(users.empA, ids.c101));
+  });
+
+  it("hands a number's chats to its new employee", async () => {
+    await W.removeAssignment(users.admin, ids.n1, ids.empA);
+    assert.equal((await M.WaConversation.findById(ids.c101).lean())!.assignedUser, null, "no employee: the Company Admin answers");
+    await W.assignNumber(users.admin, ids.n1, ids.empC, { move: true });
+    assert.equal(String((await M.WaConversation.findById(ids.c101).lean())!.assignedUser), ids.empC);
+    await assert.rejects(C.visibleConversation(users.empA, ids.c101), /not found/i);
+    await assert.doesNotReject(C.visibleConversation(users.empC, ids.c101));
+    assert.equal(await M.WaMessage.countDocuments({ conversation: ids.c101 }), 2, "history kept");
+  });
+
+  it("ignores a duplicate webhook", async () => {
+    const before = await M.WaMessage.countDocuments({ conversation: ids.c202 });
+    assert.equal(await C.recordInbound(await account(ids.n2), msg("15550000202", "wamid.in.202", "Hi B")), false);
+    assert.equal(await M.WaMessage.countDocuments({ conversation: ids.c202 }), before);
+  });
+
+  it("frees a removed number's employee", async () => {
     await W.endAssignmentsForNumber(ids.n3, ids.adminB);
     assert.equal(await W.activeNumberOf(ids.empX), null);
+  });
+});
+
+describe("Mailboxes: one employee each", () => {
+  it("assigns a mailbox to one employee only", async () => {
+    await E.assignMailbox(users.admin, ids.m1, ids.empA);
+    await assert.rejects(E.assignMailbox(users.admin, ids.m1, ids.empB), /belongs to empA/);
+    await assert.rejects(E.assignMailbox(users.admin, ids.m2, ids.empA), /only one mailbox/);
+    await E.assignMailbox(users.admin, ids.m2, ids.empB);
+  });
+
+  it("moves and takes mailboxes in one step when asked", async () => {
+    await E.assignMailbox(users.admin, ids.m2, ids.empA, { move: true, replace: true });
+    assert.equal(String((await M.EmailAccount.findById(ids.m2).lean())!.assignedUser), ids.empA);
+    assert.equal((await M.EmailAccount.findById(ids.m1).lean())!.assignedUser, null, "A's old mailbox is free");
+    await E.assignMailbox(users.admin, ids.m1, ids.empB);
+  });
+
+  it("enforces one mailbox per employee in the database", async () => {
+    await assert.rejects(M.EmailAccount.updateOne({ _id: ids.m1 }, { $set: { assignedUser: ids.empA } }), /E11000/);
+  });
+
+  it("keeps mailboxes inside their company", async () => {
+    await assert.rejects(E.assignMailbox(users.adminB, ids.m1, ids.empX), /not found/i);
+    await assert.rejects(E.assignMailbox(users.admin, ids.m1, ids.empX), /from this mailbox's company/);
+  });
+
+  it("lets an employee connect only one mailbox of their own", async () => {
+    await assert.rejects(E.ownMailboxSet(users.empA, "new@a.test"), /already have a mailbox/);
+    assert.deepEqual(await E.ownMailboxSet(users.empA, "two@a.test"), { assignedUser: new mongoose.Types.ObjectId(ids.empA) }, "reconnecting their own is fine");
+    assert.deepEqual(await E.ownMailboxSet(users.admin, "new@a.test"), {}, "admin mailboxes start unassigned");
+  });
+
+  it("lets employees use only their own mailbox, and the Super Admin none", async () => {
+    assert.deepEqual((await M.EmailAccount.find(await accountFilter(users.empA)).lean()).map((m) => String(m._id)), [ids.m2]);
+    await assert.doesNotReject(assertCanUseAccount(users.empA, M.EmailAccount, ids.m2));
+    await assert.rejects(assertCanUseAccount(users.empA, M.EmailAccount, ids.m1), /only send from the mailbox assigned to you/);
+    await assert.doesNotReject(assertCanUseAccount(users.admin, M.EmailAccount, ids.m1));
+    await assert.rejects(assertCanUseAccount(users.superAdmin, M.EmailAccount, ids.m1), /can read messages but not send/);
+  });
+
+  it("shows mail by mailbox: employees their own, admins one at a time", async () => {
+    const mail = (box: string) => ({ emailAccount: box, fromEmail: "client@x.test", messageId: `<${box}@x>`, receivedAt: new Date() });
+    const [inM1, inM2] = await M.InboxMessage.create([mail(ids.m1), mail(ids.m2)]);
+    assert.equal(await canSeeInbox(users.empA, inM2), true);
+    assert.equal(await canSeeInbox(users.empA, inM1), false);
+    assert.equal(await canSeeInbox(users.adminB, inM1), false);
+    assert.equal(await canSeeInbox(users.superAdmin, inM1), true);
+    assert.equal(String(await currentMailbox(users.admin, ids.m2)), ids.m2);
+    assert.equal(String(await currentMailbox(users.admin, ids.m3)), ids.m1, "another company's mailbox falls back to the first");
+    assert.equal(String(await currentMailbox(users.empA, ids.m1)), ids.m2, "employees always get their own");
+    assert.equal(await currentMailbox(users.empC, null), null);
   });
 });

@@ -21,7 +21,6 @@ import {
   StickyNote,
 } from "lucide-react";
 import { toast } from "sonner";
-import { SimpleSelect } from "@/components/common/simple-select";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/hooks/use-me";
@@ -29,9 +28,9 @@ import { api } from "@/lib/api-client";
 import { LEAD_STATUS_META } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Composer } from "./composer";
-import type { ChatMessage, ConversationDetail, Employee } from "./types";
+import type { ChatMessage, ConversationDetail } from "./types";
 
-export function ChatPanel({ id, onBack, employees }: { id: string; onBack: () => void; employees: Employee[] }) {
+export function ChatPanel({ id, onBack }: { id: string; onBack: () => void }) {
   const qc = useQueryClient();
   const { me, isAdmin } = useMe();
   const [older, setOlder] = useState<ChatMessage[]>([]);
@@ -109,8 +108,6 @@ export function ChatPanel({ id, onBack, employees }: { id: string; onBack: () =>
     );
   }
 
-  const assigneeOptions = [{ value: "", label: "Unassigned" }, ...employees.map((u) => ({ value: u._id, label: u.name }))];
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Header */}
@@ -136,16 +133,9 @@ export function ChatPanel({ id, onBack, employees }: { id: string; onBack: () =>
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isAdmin ? (
-            <SimpleSelect
-              className="h-8 w-44"
-              aria-label="Assigned employee"
-              value={c.assignee?.id ?? ""}
-              onChange={(v) => patch.mutate({ assignedUser: v || null })}
-              options={c.assignee && !employees.some((e) => e._id === c.assignee!.id) ? [...assigneeOptions, { value: c.assignee.id, label: c.assignee.name }] : assigneeOptions}
-            />
-          ) : !c.assignee ? null : (
-            <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-600">{c.assignee.id === me?.id ? "Assigned to you" : c.assignee.name}</span>
+          {/* Chats belong to their number: to hand them to someone else, reassign the number under WhatsApp settings. */}
+          {isAdmin && (
+            <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-600">{c.assignee ? `${c.assignee.id === me?.id ? "You" : c.assignee.name}'s number` : "No employee on this number"}</span>
           )}
           {c.canReply && (
             <Button
@@ -200,7 +190,7 @@ export function ChatPanel({ id, onBack, employees }: { id: string; onBack: () =>
         {!messages.length && <p className="py-10 text-center text-sm text-muted-foreground">No messages yet.</p>}
       </div>
 
-      <Composer conversation={c} replyTo={replyTo} onClearReply={() => setReplyTo(null)} onSent={() => ((stickToBottom.current = true), setReplyTo(null), refresh())} disabledReason={d.consent.optedOut ? "Opted out" : null} />
+      <Composer conversation={c} replyTo={replyTo} onClearReply={() => setReplyTo(null)} onSent={() => ((stickToBottom.current = true), setReplyTo(null), refresh())} disabledReason={!c.canReply ? "Read only: the Super Admin can't reply" : d.consent.optedOut ? "Opted out" : null} />
     </div>
   );
 }

@@ -37,6 +37,7 @@ export function ComposeWindow({ request, onClose }: { request: ComposeRequest; o
           source={source}
           initialTo={request.to}
           draft={request.draft}
+          fromAccount={request.fromAccount}
           editorHeight={size === "max" ? 440 : 240}
           onSent={onClose}
           onDiscard={onClose}

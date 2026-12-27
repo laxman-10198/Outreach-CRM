@@ -1,6 +1,10 @@
 /**
- * One-time move to "many employees per number, one number per employee" (WaNumberAssignment).
+ * One-time move to "one employee per number / mailbox, one number / mailbox per employee".
  *
+ * Email: a mailbox an employee connected themselves becomes theirs (if it's their only one and nobody holds it).
+ * Company mailboxes wait for the Company Admin.
+ *
+ * WhatsApp (WaNumberAssignment):
  * For every active employee (role USER) without an active assignment:
  *   1. the number they owned before (the number's old `assignedUser`) or added themselves → assign it, if exactly one;
  *   2. otherwise, if the Company Admin picked them for exactly one number (old access "SELECTED") → assign that;
@@ -13,7 +17,7 @@
  */
 import mongoose, { Types } from "mongoose";
 import { connectDB } from "@/server/lib/db";
-import { User, WaNumberAssignment } from "@/server/models";
+import { EmailAccount, User, WaNumberAssignment } from "@/server/models";
 
 type RawNumber = {
   _id: Types.ObjectId;
@@ -34,6 +38,24 @@ async function main() {
   await connectDB();
   console.log(apply ? "Applying changes." : "Dry run: nothing is written. Add --apply to write.");
   if (apply) await WaNumberAssignment.createIndexes(); // the one-number-per-employee index must exist before inserting
+
+  if (apply) await EmailAccount.createIndexes();
+
+  // 0. Email: each employee keeps the mailbox they connected themselves.
+  const staff = new Map((await User.find({ role: "USER", active: true }).select("_id name").lean()).map((u) => [String(u._id), u]));
+  const own = await EmailAccount.find({ assignedUser: null, createdBy: { $in: [...staff.keys()].map((id) => new Types.ObjectId(id)) } }).select("email createdBy").lean();
+  const byEmployee = new Map<string, typeof own>();
+  for (const m of own) byEmployee.set(String(m.createdBy), [...(byEmployee.get(String(m.createdBy)) ?? []), m]);
+  for (const [userId, boxes] of byEmployee) {
+    const name = staff.get(userId)?.name ?? userId;
+    if (await EmailAccount.exists({ assignedUser: new Types.ObjectId(userId) })) continue;
+    if (boxes.length > 1) {
+      console.log(`! ${name} connected ${boxes.length} mailboxes (${boxes.map((b) => b.email).join(", ")}): their Company Admin picks one.`);
+      continue;
+    }
+    console.log(`+ mailbox ${boxes[0].email} → ${name}`);
+    if (apply) await EmailAccount.updateOne({ _id: boxes[0]._id, assignedUser: null }, { $set: { assignedUser: new Types.ObjectId(userId) } });
+  }
 
   const raw = mongoose.connection.collection<RawNumber>("whatsappAccounts");
   const numbers = await raw.find({}).toArray();
@@ -63,7 +85,9 @@ async function main() {
     const inCompany = numbers.filter((n) => same(n.company, u.company));
     const owned = inCompany.filter((n) => same(n.assignedUser, u._id) || same(n.createdBy, u._id));
     const picked = inCompany.filter((n) => n.access === "SELECTED" && (n.allowedUsers ?? []).some((id) => same(id, u._id)));
-    const choice = owned.length === 1 ? owned[0] : owned.length === 0 && picked.length === 1 ? picked[0] : null;
+    let choice = owned.length === 1 ? owned[0] : owned.length === 0 && picked.length === 1 ? picked[0] : null;
+    // One employee per number: skip numbers someone already holds.
+    if (choice && (await WaNumberAssignment.exists({ whatsappAccount: choice._id, active: true }))) choice = null;
     if (!choice) {
       const why = owned.length > 1 ? `owned ${owned.length} numbers (${owned.map(label).join(", ")})` : picked.length > 1 ? `was picked for ${picked.length} numbers` : "had no number of their own";
       manual.push(`${u.name}: ${why}`);

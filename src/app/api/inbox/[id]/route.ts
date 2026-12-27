@@ -3,7 +3,8 @@ import { accountFilter } from "@/server/lib/accounts";
 import { authed, parseBody } from "@/server/lib/api";
 import { audit } from "@/server/lib/audit";
 import { notFound } from "@/server/lib/errors";
-import { canSeeInbox } from "@/server/lib/inbox-scope";
+import { assertCanChangeMail, canSeeInbox } from "@/server/lib/inbox-scope";
+import { isSuperAdmin } from "@/server/lib/auth";
 import type { SessionUser } from "@/server/lib/auth";
 import { EmailAccount, InboxMessage, Lead } from "@/server/models";
 import { trashInMailbox } from "@/server/services/inbox.service";
@@ -19,13 +20,14 @@ async function load(user: SessionUser, id: string) {
 /** One received email, plus (for a lead's mail) the whole email conversation with that lead, oldest first. */
 export const GET = authed<{ id: string }>({ feature: "email" }, async ({ user, params }) => {
   const msg = await load(user, params.id);
-  if (!msg.readAt) await InboxMessage.updateOne({ _id: msg._id }, { $set: { readAt: new Date(), readBy: user.id } });
+  // The Super Admin only looks: the mail stays unread for its employee.
+  if (!msg.readAt && !isSuperAdmin(user)) await InboxMessage.updateOne({ _id: msg._id }, { $set: { readAt: new Date(), readBy: user.id } });
 
   const [lead, account, canSend, thread] = await Promise.all([
     msg.lead ? Lead.findById(msg.lead).select("name email status").lean() : null,
     EmailAccount.findById(msg.emailAccount).select("email displayName").lean(),
-    EmailAccount.exists({ _id: msg.emailAccount, active: true, ...(await accountFilter(user)) }),
-    msg.lead ? leadThread(msg.lead) : [],
+    isSuperAdmin(user) ? null : EmailAccount.exists({ $and: [{ _id: msg.emailAccount, active: true }, await accountFilter(user)] }),
+    msg.lead ? leadThread(msg.lead, msg.emailAccount) : [],
   ]);
 
   return {
@@ -54,6 +56,7 @@ export const GET = authed<{ id: string }>({ feature: "email" }, async ({ user, p
 
 /** Mark read / unread, star / unstar, or take it out of the Trash. */
 export const PATCH = authed<{ id: string }>({ feature: "email" }, async ({ user, params, req }) => {
+  assertCanChangeMail(user);
   const b = await parseBody(req, inboxUpdateSchema);
   const msg = await load(user, params.id);
   const set: Record<string, unknown> = {};
@@ -73,6 +76,7 @@ export const PATCH = authed<{ id: string }>({ feature: "email" }, async ({ user,
  * A trace is kept so the next mailbox check doesn't bring it back.
  */
 export const DELETE = authed<{ id: string }>({ feature: "email" }, async ({ req, user, params }) => {
+  assertCanChangeMail(user);
   const msg = await load(user, params.id);
   const forever = new URL(req.url).searchParams.get("forever") === "1";
   if (forever) {

@@ -24,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { SimpleSelect } from "@/components/common/simple-select";
 import { ComposeWindow } from "@/components/mail/compose-window";
 import { MailboxProfile } from "@/components/mail/mailbox-profile";
 import { ReadingPane } from "@/components/mail/reading-pane";
@@ -70,7 +69,6 @@ export function InboxView() {
   const [selected, setSelected] = useState<{ id: string; kind: MailKind } | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [compose, setCompose] = useState<(ComposeRequest & { key: number }) | null>(null);
-  const canCompose = me?.role !== "SUPER_ADMIN";
 
   const params = new URLSearchParams({ folder, page: String(page), q });
   if (unreadOnly && (folder === "inbox" || folder === "starred")) params.set("unread", "1");
@@ -142,9 +140,11 @@ export function InboxView() {
     setSelected(null);
     setUnreadOnly(false);
   };
+  // The Super Admin only reads.
+  const canCompose = me?.role !== "SUPER_ADMIN" && list.data?.canSend !== false;
   const openCompose = (req: ComposeRequest) => {
-    // The window being replaced keeps its draft: it was saved as it was written.
-    setCompose({ ...req, key: Date.now() });
+    // The window being replaced keeps its draft: it was saved as it was written. New mail goes out from the mailbox in view.
+    setCompose({ fromAccount: list.data?.current ?? undefined, ...req, key: Date.now() });
   };
   const openRow = (r: MailRow) => {
     if (r.kind === "draft") return openDraft.mutate(r.id);
@@ -361,7 +361,7 @@ export function InboxView() {
           <Button variant="ghost" size="icon" title="Check for new mail now" aria-label="Check for new mail now" onClick={() => sync.mutate()} disabled={sync.isPending}>
             <RefreshCw className={cn(sync.isPending && "animate-spin")} />
           </Button>
-          {data && <MailboxProfile mailboxes={data.mailboxes} current={account} />}
+          {data && <MailboxProfile mailboxes={data.mailboxes} current={data.current ?? undefined} onSwitch={(id) => (setAccount(id), setPage(1), setSelected(null), setChecked(new Set()))} />}
         </div>
       </div>
 
@@ -389,15 +389,6 @@ export function InboxView() {
             </button>
           )}
           {folderNav}
-          {data && data.mailboxes.length > 1 && (
-            <SimpleSelect
-              value={account}
-              onChange={(v) => (setAccount(v === "all" ? "" : v), setPage(1), setSelected(null))}
-              placeholder="All mailboxes"
-              className="w-full text-xs"
-              options={[{ value: "all", label: "All mailboxes" }, ...data.mailboxes.map((m) => ({ value: m.id, label: m.email }))]}
-            />
-          )}
         </aside>
 
         <section className="min-w-0 overflow-hidden rounded-2xl border bg-card">
@@ -411,9 +402,9 @@ export function InboxView() {
                 <p className="px-4 py-3 text-xs text-muted-foreground">
                   Checked every few minutes ·{" "}
                   {data.mailboxes
-                    .filter((m) => m.enabled)
+                    .filter((m) => m.enabled && m.id === data.current)
                     .map((m) => `${m.email}${m.lastSyncAt ? ` (${formatDistanceToNow(new Date(m.lastSyncAt), { addSuffix: true })})` : " (not checked yet)"}`)
-                    .join(", ") || "reading mail is turned off for all mailboxes"}
+                    .join(", ") || "reading mail is turned off for this mailbox"}
                 </p>
               )}
             </>

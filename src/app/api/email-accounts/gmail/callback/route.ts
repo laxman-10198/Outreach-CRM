@@ -7,6 +7,7 @@ import { env } from "@/server/lib/env";
 import { EmailAccount } from "@/server/models";
 import { resolveCredential } from "@/server/services/credential.service";
 import { exchangeGmailCode } from "@/server/services/email.service";
+import { ownMailboxSet } from "@/server/services/mailbox-assignment.service";
 
 const back = (q: string) => Response.redirect(`${env().APP_URL}/email?${q}`, 302);
 
@@ -31,10 +32,11 @@ export const GET = authed({ feature: "email", notForSuperAdmin: "Each company co
     const { email, name, creds } = await exchangeGmailCode(code, { clientId: client.values.clientId, clientSecret: client.values.clientSecret });
     const existing = await EmailAccount.findOne({ email }).select("createdBy").lean();
     if (existing) assertCanManageAccount(user, existing); // already connected by another user
+    const own = await ownMailboxSet(user, email);
     const account = await EmailAccount.findOneAndUpdate(
       { email },
       {
-        $set: { type: "GMAIL", email, displayName: name, credentials: encryptJSON(creds), status: "CONNECTED", active: true },
+        $set: { type: "GMAIL", email, displayName: name, credentials: encryptJSON(creds), status: "CONNECTED", active: true, ...own },
         $setOnInsert: { dailyLimit: 400, createdBy: user.id },
         $unset: { lastError: 1 },
       },

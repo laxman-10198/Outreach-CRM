@@ -87,6 +87,7 @@ export function MailComposer({
   source,
   initialTo,
   draft,
+  fromAccount,
   editorHeight = 260,
   onSent,
   onDiscard,
@@ -101,6 +102,8 @@ export function MailComposer({
   initialTo?: string[];
   /** A saved draft to carry on with. */
   draft?: DraftData;
+  /** Default mailbox for a new mail. */
+  fromAccount?: string;
   editorHeight?: number;
   onSent: () => void;
   onDiscard: () => void;
@@ -140,7 +143,7 @@ export function MailComposer({
   // Replies stay on the conversation's mailbox; new mail and forwards pick one.
   const fixedAccount = replying ? source?.account : null;
   const sourceAccountId = accounts.find((a) => a.email.toLowerCase() === source?.account.toLowerCase())?._id;
-  const accountId = account || sourceAccountId || accounts[0]?._id || "";
+  const accountId = account || sourceAccountId || (accounts.some((a) => a._id === fromAccount) ? fromAccount! : "") || accounts[0]?._id || "";
 
   const dirty = to.length + cc.length + bcc.length > 0 || plain(html).length > 0 || files.length > 0 || (mode === "new" && subject.trim().length > 0);
 

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Loader2, Mail, Plus, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -19,15 +19,13 @@ import { Input } from "@/components/ui/input";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { OwnerTag } from "@/components/common/owner-tag";
-import { AccountAccessButton } from "@/components/common/account-access";
 import { useMe } from "@/hooks/use-me";
 import { useEmailAccounts } from "@/hooks/use-resources";
 import { api } from "@/lib/api-client";
 import { smtpAccountSchema } from "@/lib/schemas";
 
 export function EmailView() {
-  const { has, me, isAdmin, isSuperAdmin } = useMe();
+  const { has, isAdmin, isCompanyAdmin, isSuperAdmin } = useMe();
   const qc = useQueryClient();
   const params = useSearchParams();
   const router = useRouter();
@@ -57,8 +55,39 @@ export function EmailView() {
     onError: (e) => toast.error(e.message),
   });
 
-  // Each company connects its own senders; the Super Admin only oversees them.
-  const canAdd = has("email") && !isSuperAdmin;
+  const employees = useQuery({
+    queryKey: ["users-min"],
+    queryFn: () =>
+      api
+        .get<{ items: { _id: string; name: string; role: string; active: boolean; company?: { _id: string } | null }[] }>("/api/users")
+        .then((r) => r.items.filter((u) => u.active && u.role === "USER")),
+    enabled: isCompanyAdmin,
+    staleTime: 60_000,
+  });
+  // Employee id → the mailbox they hold (one each).
+  const mailboxOf = new Map((accounts.data ?? []).filter((a) => a.assignee).map((a) => [a.assignee!.id, a]));
+  const assign = useMutation({
+    mutationFn: ({ id, userId, move, replace }: { id: string; userId: string | null; move?: boolean; replace?: boolean }) =>
+      api.put(`/api/email-accounts/${id}/assignee`, { userId, move, replace }),
+    onSuccess: () => (toast.success("Mailbox assignment saved"), qc.invalidateQueries({ queryKey: ["email-accounts"] })),
+    onError: (e) => (toast.error(e.message), qc.invalidateQueries({ queryKey: ["email-accounts"] })),
+  });
+  /** Gives mailbox `a` to `userId` (or takes it away), saying first what else changes. */
+  const changeAssignee = (a: { _id: string; email: string; assignee?: { id: string; name: string } | null }, userId: string) => {
+    if ((a.assignee?.id ?? "") === userId) return;
+    if (!userId) {
+      if (confirm(`Take ${a.email} away from ${a.assignee?.name}? Its mail stays with the mailbox.`)) assign.mutate({ id: a._id, userId: null });
+      return;
+    }
+    const other = mailboxOf.get(userId);
+    const name = employees.data?.find((u) => u._id === userId)?.name ?? "this employee";
+    const steps = [a.assignee ? `it is taken from ${a.assignee.name}` : "", other ? `${name} gives up ${other.email}` : ""].filter(Boolean);
+    if (steps.length && !confirm(`Give ${a.email} to ${name}? ${steps.join(", and ")}. Mail stays with its mailbox.`)) return;
+    assign.mutate({ id: a._id, userId, move: !!other, replace: !!a.assignee });
+  };
+
+  // Each company connects its own senders; the Super Admin only oversees them. An employee connects at most one.
+  const canAdd = has("email") && !isSuperAdmin && (isAdmin || (accounts.isSuccess && accounts.data.length === 0));
 
   return (
     <div className="space-y-5">
@@ -89,7 +118,11 @@ export function EmailView() {
           <div className="p-4"><Skeleton className="h-16" /></div>
         ) : !accounts.data?.length ? (
           <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-            {me?.role === "USER" && me.credentialMode === "OWN" ? "You send only from senders you add. " : ""}No senders yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP.
+            {isAdmin ? (
+              <>No mailboxes yet. Connect Gmail, or add a custom-domain address like <span className="font-medium text-slate-700">sales@yourcompany.com</span> over SMTP, then assign it to an employee.</>
+            ) : (
+              "No mailbox is assigned to you yet. Connect your own Gmail or SMTP mailbox above, or ask your Company Admin to assign one."
+            )}
           </div>
         ) : (
           <ul className="divide-y">
@@ -98,9 +131,13 @@ export function EmailView() {
                 <span className={`flex size-10 items-center justify-center rounded-lg ${a.type === "GMAIL" ? "bg-red-50" : "bg-sky-50 text-sky-700"}`}>{a.type === "GMAIL" ? <GoogleIcon /> : <Server className="size-5" />}</span>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 font-medium text-slate-900">
-                  {a.email}
-                  <OwnerTag shared={a.shared} mine={a.mine} admin={isAdmin} />
-                </p>
+                    {a.email}
+                    {a.assignedToMe ? (
+                      <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-normal text-sky-700">Your mailbox</span>
+                    ) : isAdmin && !isCompanyAdmin ? (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal text-slate-600">{a.assignee?.name ?? "No employee"}</span>
+                    ) : null}
+                  </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {a.type === "GMAIL" ? "Gmail API · OAuth 2.0" : "SMTP"} · {a.displayName ?? "No display name"}
                     {a.status === "CONNECTED" ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <AlertCircle className="size-3.5 text-rose-600" />}
@@ -119,7 +156,24 @@ export function EmailView() {
                 </div>
                 {a.canManage && (
                   <div className="flex items-center gap-3">
-                    {a.shareable && isAdmin && <AccountAccessButton kind="email" account={a} label={a.email} />}
+                    {isCompanyAdmin && (
+                      <SimpleSelect
+                        className="h-8 w-52"
+                        aria-label={`Employee for ${a.email}`}
+                        value={a.assignee?.id ?? ""}
+                        disabled={assign.isPending}
+                        onChange={(v) => changeAssignee(a, v)}
+                        options={[
+                          { value: "", label: "No employee" },
+                          ...(employees.data ?? [])
+                            .filter((u) => !a.company || u.company?._id === a.company)
+                            .map((u) => {
+                              const other = mailboxOf.get(u._id);
+                              return { value: u._id, label: `${u.name}${other && other._id !== a._id ? ` (has ${other.email})` : ""}` };
+                            }),
+                        ]}
+                      />
+                    )}
                     <label className="flex items-center gap-2 text-sm">
                       Daily limit
                       <Input

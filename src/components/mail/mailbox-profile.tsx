@@ -38,8 +38,11 @@ function healthOf(m: Mailbox): { ok: boolean; text: string } {
   };
 }
 
-/** Gmail-style account button for the top right of the Inbox: who you are sending as, and how that mailbox is set up. */
-export function MailboxProfile({ mailboxes, current }: { mailboxes: Mailbox[]; current?: string }) {
+/**
+ * Gmail-style account button for the top right of the Inbox: the mailbox in view and how it is set up.
+ * Admins switch mailboxes here (one at a time), like switching Gmail accounts.
+ */
+export function MailboxProfile({ mailboxes, current, onSwitch }: { mailboxes: Mailbox[]; current?: string; onSwitch?: (id: string) => void }) {
   if (!mailboxes.length) {
     return (
       <Button variant="outline" render={<Link href="/email" />}>
@@ -70,16 +73,27 @@ export function MailboxProfile({ mailboxes, current }: { mailboxes: Mailbox[]; c
           <MailboxAvatar m={main} className="size-16 text-2xl" />
           <p className="mt-2 font-semibold">{main.displayName || main.email.split("@")[0]}</p>
           <p className="text-sm text-muted-foreground">{main.email}</p>
+          {(main.owner || main.company) && <p className="text-xs text-muted-foreground">{[main.owner ?? "No employee", main.company].filter(Boolean).join(" · ")}</p>}
         </div>
+        {onSwitch && mailboxes.length > 1 && <p className="px-4 pt-2 text-xs font-medium text-muted-foreground">Switch mailbox</p>}
         <ul className="max-h-80 divide-y overflow-y-auto">
           {mailboxes.map((m) => {
             const h = healthOf(m);
             return (
-              <li key={m.id} className="space-y-1.5 px-4 py-3 text-sm">
+              <li
+                key={m.id}
+                className={cn("space-y-1.5 px-4 py-3 text-sm", onSwitch && "cursor-pointer hover:bg-muted", m.id === main.id && onSwitch && mailboxes.length > 1 && "bg-sky-50")}
+                onClick={onSwitch && m.id !== main.id ? () => onSwitch(m.id) : undefined}
+                role={onSwitch ? "button" : undefined}
+                tabIndex={onSwitch ? 0 : undefined}
+                onKeyDown={onSwitch && m.id !== main.id ? (e) => (e.key === "Enter" || e.key === " ") && onSwitch(m.id) : undefined}
+                aria-current={m.id === main.id ? "true" : undefined}
+              >
                 <div className="flex items-center gap-2">
                   <MailboxAvatar m={m} className="size-7 text-xs" />
                   <div className="min-w-0">
                     <p className="truncate font-medium">{m.email}</p>
+                    {(m.owner || m.company) && <p className="truncate text-xs text-muted-foreground">{[m.owner ?? "No employee", m.company].filter(Boolean).join(" · ")}</p>}
                     <p className="text-xs text-muted-foreground">
                       {m.type === "GMAIL" ? "Gmail" : "SMTP / IMAP"}
                       {m.dailyLimit ? ` · up to ${m.dailyLimit} emails a day` : ""}

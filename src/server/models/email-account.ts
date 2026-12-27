@@ -14,12 +14,8 @@ const emailAccountSchema = new Schema(
     status: { type: String, enum: ["CONNECTED", "ERROR"], default: "CONNECTED" },
     lastError: String,
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
-    /**
-     * Who in the company may use a sender the Company Admin added: everyone ("ALL", the default)
-     * or only `allowedUsers` ("SELECTED"). Senders a user adds stay theirs alone.
-     */
-    access: { type: String, enum: ["ALL", "SELECTED"], default: "ALL" },
-    allowedUsers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
+    /** The one employee who sends and receives through this mailbox (null = not assigned). An employee has at most one. */
+    assignedUser: { type: Schema.Types.ObjectId, ref: "User", default: null },
     /** Reading lead replies into the CRM Inbox (IMAP for SMTP senders, the Gmail API for Gmail). */
     inbox: {
       enabled: { type: Boolean, default: true },
@@ -38,6 +34,7 @@ const emailAccountSchema = new Schema(
   },
   { timestamps: true },
 );
+emailAccountSchema.index({ assignedUser: 1 }, { unique: true, partialFilterExpression: { assignedUser: { $type: "objectId" } }, name: "one_mailbox_per_employee" });
 
 export type EmailAccountDoc = InferSchemaType<typeof emailAccountSchema> & { _id: Types.ObjectId };
 const make = () => model("EmailAccount", emailAccountSchema, "emailAccounts");

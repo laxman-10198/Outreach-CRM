@@ -464,7 +464,7 @@ export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 // ─── WhatsApp inbox ────────────────────────────────────────────────────────
 
 /** Inbox folders. "mine" = assigned to me; "unassigned" = nobody owns the chat yet. */
-export const WA_INBOX_VIEWS = ["all", "unread", "mine", "unassigned", "archived"] as const;
+export const WA_INBOX_VIEWS = ["all", "unread", "archived"] as const;
 export type WaInboxView = (typeof WA_INBOX_VIEWS)[number];
 
 export const WA_MESSAGE_TYPES = [

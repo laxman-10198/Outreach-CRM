@@ -1,69 +1,43 @@
 import { Types } from "mongoose";
 import { User, WaNumberAssignment, WhatsappAccount } from "../models";
 import { isAdmin, isCompanyAdmin, isSuperAdmin, type SessionUser } from "./auth";
-import { badRequest, forbidden, notFound } from "./errors";
+import { forbidden, notFound } from "./errors";
 import { canManageMember } from "./scope";
 
 /**
- * Sending accounts (email senders, WhatsApp numbers):
- * - accounts a Company Admin adds are company senders. Each one is open to all the company's users on
- *   "Company's keys" (access "ALL", the default) or only to the employees the Company Admin picked (access "SELECTED").
- *   A picked employee can use it even when set to "their own keys";
- * - accounts a user adds are theirs alone (their Company Admin can see and manage them);
- * - each company runs on its own senders: the Super Admin doesn't add any, but sees and manages all of them.
+ * Sending accounts (mailboxes and WhatsApp numbers) are personal: each belongs to one employee, and an employee
+ * has at most one of each.
+ * - Employees use only the mailbox / number assigned to them.
+ * - A Company Admin sees every account of the company, switches between them, and may send as any of them.
+ * - The Super Admin sees every account, one at a time, but never sends.
  */
 
 const oid = (id: string) => new Types.ObjectId(id);
 
+/** Mailboxes this user may open. */
 export async function accountFilter(user: SessionUser): Promise<Record<string, unknown>> {
   if (isSuperAdmin(user)) return {};
   if (isCompanyAdmin(user)) return { createdBy: { $in: user.memberIds.map(oid) } };
-
-  const me = oid(user.id);
-  const admin = user.companyAdminId ? oid(user.companyAdminId) : null;
-  const or: Record<string, unknown>[] = [{ createdBy: me }];
-  // Picked by name for a company sender: always allowed.
-  if (admin) or.push({ createdBy: admin, access: "SELECTED", allowedUsers: me });
-  // Users on "their own keys" otherwise only send from accounts they added themselves.
-  if (user.credentialMode !== "OWN" && admin) or.push({ createdBy: admin, access: { $ne: "SELECTED" } });
-  return { $or: or };
+  return { assignedUser: oid(user.id) };
 }
 
-/**
- * Adds `shared` (from the Company Admin), `mine`, `canManage` and, for company senders,
- * `shareable` + `company`. Who-has-access (`access`, `allowedUsers`) is only returned to those who manage it.
- */
-export async function annotateAccounts<T extends { createdBy?: unknown; access?: unknown; allowedUsers?: unknown }>(items: T[], user: SessionUser) {
+/** Adds `mine` (you added it), `canManage` and the `company` it belongs to (the company of whoever added it). */
+export async function annotateAccounts<T extends { createdBy?: unknown }>(items: T[], user: SessionUser) {
   const ownerIds = [...new Set(items.map((a) => (a.createdBy ? String(a.createdBy) : "")).filter(Boolean))];
-  const owners = new Map(
-    (await User.find({ _id: { $in: ownerIds } }).select("role company").lean()).map((u) => [String(u._id), u]),
-  );
-  return items.map(({ access, allowedUsers, ...a }) => {
+  const owners = new Map((await User.find({ _id: { $in: ownerIds } }).select("company").lean()).map((u) => [String(u._id), u]));
+  return items.map((a) => {
     const owner = a.createdBy ? String(a.createdBy) : "";
-    const mine = owner === user.id;
-    const shared = !mine && owner !== "" && owner === user.companyAdminId;
-    const canManage = mine || isSuperAdmin(user) || (owner !== "" && canManageMember(user, owner));
-    const ownerDoc = owners.get(owner);
-    const shareable = ownerDoc?.role === "COMPANY_ADMIN";
+    const company = (a as { company?: unknown }).company ?? owners.get(owner)?.company ?? null;
     return {
       ...a,
-      shared,
-      mine,
-      canManage,
-      shareable,
-      company: shareable && ownerDoc?.company ? String(ownerDoc.company) : null,
-      ...(canManage && shareable
-        ? { access: access === "SELECTED" ? "SELECTED" : "ALL", allowedUsers: ((allowedUsers as unknown[]) ?? []).map(String) }
-        : {}),
+      mine: owner === user.id,
+      canManage: owner === user.id || isSuperAdmin(user) || (owner !== "" && canManageMember(user, owner)),
+      company: company ? String(company) : null,
     };
   });
 }
 
-/**
- * WhatsApp numbers are company numbers that the Company Admin connects and assigns:
- * - the Super Admin sees all; a Company Admin sees and may send from every number in their company;
- * - an employee may send only from the one number assigned to them (see WaNumberAssignment). No assignment, no number.
- */
+/** WhatsApp numbers this user may open: all (Super Admin), the company's (Company Admin), or their own one (employee). */
 export async function whatsappAccountFilter(user: SessionUser): Promise<Record<string, unknown>> {
   if (isSuperAdmin(user)) return {};
   if (isCompanyAdmin(user)) {
@@ -75,8 +49,11 @@ export async function whatsappAccountFilter(user: SessionUser): Promise<Record<s
   return { _id: a ? a.whatsappAccount : null };
 }
 
-/** Throws unless the user may start a WhatsApp send from this number (their assigned one, for employees). */
+const READ_ONLY = "The Super Admin can read messages but not send them.";
+
+/** Throws unless the user may send from this WhatsApp number (their own, for employees; any company number, for Company Admins). */
 export async function assertCanUseWhatsappNumber(user: SessionUser, id: string) {
+  if (isSuperAdmin(user)) throw forbidden(READ_ONLY);
   if (!Types.ObjectId.isValid(id)) throw notFound("WhatsApp number not found");
   const filter = await whatsappAccountFilter(user);
   // $and, not a spread: the employee filter is itself an `_id` match and must not replace this one.
@@ -89,11 +66,13 @@ export async function assertCanUseWhatsappNumber(user: SessionUser, id: string) 
   throw notFound("WhatsApp number not found");
 }
 
-/** Throws unless the user may send from this account. */
+/** Throws unless the user may send from this mailbox (their own, for employees; any company mailbox, for Company Admins). */
 export async function assertCanUseAccount(user: SessionUser, model: { exists: (f: Record<string, unknown>) => unknown }, id: string) {
+  if (isSuperAdmin(user)) throw forbidden(READ_ONLY);
   if (!Types.ObjectId.isValid(id)) throw notFound("Account not found");
-  const ok = await model.exists({ _id: id, ...(await accountFilter(user)) });
-  if (!ok) throw notFound("Account not found");
+  if (await model.exists({ $and: [{ _id: oid(id) }, await accountFilter(user)] })) return;
+  if (!isAdmin(user)) throw forbidden("You can only send from the mailbox assigned to you. Ask your Company Admin if you need one.");
+  throw notFound("Account not found");
 }
 
 /** Throws unless the user may edit/remove this account (their own; a member's for their Company Admin; any for the Super Admin). */
@@ -101,26 +80,4 @@ export function assertCanManageAccount(user: SessionUser, account: { createdBy?:
   if (!account) throw notFound("Account not found");
   const owner = String(account.createdBy ?? "");
   if (owner !== user.id && !(owner && canManageMember(user, owner))) throw forbidden("You can only change accounts you added");
-}
-
-/**
- * Validates a change to who may use a company sender: only senders the Company Admin added can be shared,
- * only by that Company Admin (or the Super Admin), and only with that company's users.
- * Returns the `$set` to apply.
- */
-export async function accountAccessUpdate(user: SessionUser, account: { createdBy?: unknown } | null, input: { access: "ALL" | "SELECTED"; allowedUsers: string[] }) {
-  if (!account) throw notFound("Account not found");
-  const ownerId = String(account.createdBy ?? "");
-  const owner = ownerId ? await User.findById(ownerId).select("role company").lean() : null;
-  if (!owner || owner.role !== "COMPANY_ADMIN" || !owner.company) {
-    throw badRequest("Only senders the Company Admin added can be shared with employees");
-  }
-  if (!isSuperAdmin(user) && ownerId !== user.id) throw forbidden("Only your Company Admin can change who uses this sender");
-
-  const ids = [...new Set(input.allowedUsers)];
-  if (input.access === "SELECTED" && ids.length) {
-    const members = await User.countDocuments({ _id: { $in: ids.map(oid) }, company: owner.company, role: "USER" });
-    if (members !== ids.length) throw badRequest("Pick employees from this company only");
-  }
-  return { access: input.access, allowedUsers: input.access === "SELECTED" ? ids.map(oid) : [] };
 }

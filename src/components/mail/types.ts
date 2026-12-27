@@ -34,6 +34,9 @@ export type Mailbox = {
   scope?: "ALL" | "LEADS";
   lastSyncAt: string | null;
   error: string | null;
+  /** The employee it belongs to, and their company (for admins switching between mailboxes). */
+  owner?: string | null;
+  company?: string | null;
 };
 
 export type MailList = {
@@ -44,6 +47,10 @@ export type MailList = {
   pageSize: number;
   counts: { unread: number; starred: number; trash: number; drafts?: number };
   mailboxes: Mailbox[];
+  /** The mailbox shown (one at a time; admins switch). */
+  current: string | null;
+  /** False for the Super Admin, who only reads. */
+  canSend: boolean;
 };
 
 export type ThreadEntry = {
@@ -117,7 +124,8 @@ export type DraftData = {
   html: string;
 };
 
-export type ComposeRequest = { mode: ComposeMode; source?: ComposeSource; to?: string[]; draft?: DraftData };
+/** `fromAccount`: the mailbox to send a new mail from by default (the one being viewed). */
+export type ComposeRequest = { mode: ComposeMode; source?: ComposeSource; to?: string[]; draft?: DraftData; fromAccount?: string };
 
 /** What a reply / forward draft was written against, enough to send it and show where it goes. */
 export function draftSource(d: DraftData): ComposeSource | undefined {

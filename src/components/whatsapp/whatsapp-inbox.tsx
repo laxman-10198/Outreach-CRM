@@ -4,7 +4,7 @@ import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { format, isToday, isYesterday } from "date-fns";
-import { Archive, Filter, Inbox, MailOpen, MessagesSquare, Search, UserRound, UserRoundX, X } from "lucide-react";
+import { Archive, Filter, Inbox, MailOpen, MessagesSquare, Search, X } from "lucide-react";
 import { PageHeader } from "@/components/common/page-header";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Button } from "@/components/ui/button";
@@ -21,13 +21,11 @@ import { LEAD_STATUSES, LEAD_STATUS_META, type WaInboxView } from "@/lib/constan
 import { cn } from "@/lib/utils";
 import { ChatPanel } from "./chat-panel";
 import { NewMessageButton } from "@/components/messages/new-message-dialog";
-import type { ConversationList, Employee } from "./types";
+import type { ConversationList } from "./types";
 
 const VIEWS: { key: WaInboxView; label: string; icon: typeof Inbox }[] = [
   { key: "all", label: "All", icon: Inbox },
   { key: "unread", label: "Unread", icon: MailOpen },
-  { key: "mine", label: "Mine", icon: UserRound },
-  { key: "unassigned", label: "Unassigned", icon: UserRoundX },
   { key: "archived", label: "Archived", icon: Archive },
 ];
 
@@ -50,14 +48,13 @@ export function WhatsappInbox() {
   const [view, setView] = useState<WaInboxView>("all");
   const [q, setQ] = useState("");
   const [inMessages, setInMessages] = useState(false);
-  const [employee, setEmployee] = useState("");
   const [account, setAccount] = useState("");
   const [leadStatus, setLeadStatus] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const search = useDebounce(q, 300);
   // Any filter change goes back to page 1.
-  const filterKey = JSON.stringify([view, search, inMessages, employee, account, leadStatus, from, to]);
+  const filterKey = JSON.stringify([view, search, inMessages, account, leadStatus, from, to]);
   const [paging, setPaging] = useState({ key: filterKey, page: 1 });
   const page = paging.key === filterKey ? paging.page : 1;
   const setPage = (fn: (p: number) => number) => setPaging({ key: filterKey, page: fn(page) });
@@ -65,22 +62,15 @@ export function WhatsappInbox() {
   const accounts = useWhatsappAccounts();
   // Employees get only their assigned number back from the API.
   const myNumber = isAdmin ? null : (accounts.data?.[0] ?? null);
-  const employees = useQuery({
-    queryKey: ["users-min"],
-    queryFn: () => api.get<{ items: Employee[] }>("/api/users").then((r) => r.items.filter((u) => u.active && u.role !== "SUPER_ADMIN")),
-    enabled: isAdmin,
-    staleTime: 60_000,
-  });
 
   const list = useQuery({
-    queryKey: ["wa-conversations", view, search, inMessages, employee, account, leadStatus, from, to, page],
+    queryKey: ["wa-conversations", view, search, inMessages, account, leadStatus, from, to, page],
     queryFn: () =>
       api.get<ConversationList>(
         `/api/whatsapp/conversations${qs({
           view,
           q: search,
           inMessages: search && inMessages ? "true" : undefined,
-          employee,
           account,
           leadStatus,
           from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
@@ -100,8 +90,8 @@ export function WhatsappInbox() {
     router.replace(`${pathname}${p.size ? `?${p}` : ""}`, { scroll: false });
   };
 
-  const activeFilters = [employee, account, leadStatus, from, to].filter(Boolean).length;
-  const clearFilters = () => (setEmployee(""), setAccount(""), setLeadStatus(""), setFrom(""), setTo(""));
+  const activeFilters = [leadStatus, from, to].filter(Boolean).length;
+  const clearFilters = () => (setLeadStatus(""), setFrom(""), setTo(""));
   const data = list.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
@@ -110,11 +100,29 @@ export function WhatsappInbox() {
       <PageHeader
         title="WhatsApp Inbox"
         description={
-          isAdmin
-            ? "Every WhatsApp chat in your company. Assign chats to employees; replies always go out from the chat's own number."
-            : `Your WhatsApp chats. ${myNumber ? `Your number: ${myNumber.displayPhone ? `${myNumber.name} · ${myNumber.displayPhone}` : myNumber.name}.` : "No WhatsApp number is assigned to you yet: ask your Company Admin."} Replies go out from the chat's own number.`
+          me?.role === "SUPER_ADMIN"
+            ? "Pick a number to read its chats. The Super Admin can read but not reply."
+            : isAdmin
+              ? "Switch between your employees' numbers to read and reply as that number."
+              : `Your WhatsApp chats. ${myNumber ? `Your number: ${myNumber.displayPhone ? `${myNumber.name} · ${myNumber.displayPhone}` : myNumber.name}.` : "No WhatsApp number is assigned to you yet: ask your Company Admin."} Replies go out from the chat's own number.`
         }
-        actions={<NewMessageButton channel="WHATSAPP" className="bg-green-600 hover:bg-green-600/90" />}
+        actions={
+          <div className="flex items-center gap-2">
+            {isAdmin && !!accounts.data?.length && (
+              <SimpleSelect
+                className="h-9 w-72"
+                aria-label="WhatsApp number to view"
+                value={data?.account ?? account}
+                onChange={(v) => (setAccount(v), select(null))}
+                options={accounts.data.map((a) => ({
+                  value: a._id,
+                  label: `${a.displayPhone ? `${a.name} · ${a.displayPhone}` : a.name}${a.employees?.[0] ? ` (${a.employees[0].name})` : " (no employee)"}`,
+                }))}
+              />
+            )}
+            {data?.canReply !== false && <NewMessageButton channel="WHATSAPP" className="bg-green-600 hover:bg-green-600/90" />}
+          </div>
+        }
       />
 
       <div className="grid h-[calc(100vh-13rem)] min-h-[520px] overflow-hidden rounded-xl border bg-card shadow-xs lg:grid-cols-[minmax(300px,380px)_1fr]">
@@ -122,8 +130,7 @@ export function WhatsappInbox() {
         <section className={cn("flex min-h-0 flex-col border-r", selected && "hidden lg:flex")}>
           <div className="space-y-2 border-b p-3">
             <div className="flex gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-[13px]">
-              {/* Employees only ever see their own chats: "Mine" would equal "All", and unassigned chats are for admins. */}
-              {VIEWS.filter((v) => (isAdmin ? v.key !== "mine" || me?.role !== "SUPER_ADMIN" : v.key !== "mine" && v.key !== "unassigned")).map((v) => (
+              {VIEWS.map((v) => (
                 <button
                   key={v.key}
                   type="button"
@@ -151,21 +158,6 @@ export function WhatsappInbox() {
                     Also search message text
                     <Switch checked={inMessages} onCheckedChange={setInMessages} />
                   </label>
-                  {isAdmin && (
-                    <div className="space-y-1">
-                      <Label className="text-xs">Employee</Label>
-                      <SimpleSelect value={employee} onChange={setEmployee} placeholder="Anyone" options={[{ value: "", label: "Anyone" }, ...(employees.data ?? []).map((u) => ({ value: u._id, label: u.name }))]} />
-                    </div>
-                  )}
-                  <div className="space-y-1">
-                    <Label className="text-xs">WhatsApp number</Label>
-                    <SimpleSelect
-                      value={account}
-                      onChange={setAccount}
-                      placeholder="All numbers"
-                      options={[{ value: "", label: "All numbers" }, ...(accounts.data ?? []).map((a) => ({ value: a._id, label: a.displayPhone ? `${a.name} · ${a.displayPhone}` : a.name }))]}
-                    />
-                  </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Lead status</Label>
                     <SimpleSelect value={leadStatus} onChange={setLeadStatus} placeholder="Any status" options={[{ value: "", label: "Any status" }, ...LEAD_STATUSES.map((s) => ({ value: s, label: LEAD_STATUS_META[s].label }))]} />
@@ -251,7 +243,7 @@ export function WhatsappInbox() {
         {/* Chat */}
         <section className={cn("min-h-0", !selected && "hidden lg:block")}>
           {selected ? (
-            <ChatPanel key={selected} id={selected} onBack={() => select(null)} employees={employees.data ?? []} />
+            <ChatPanel key={selected} id={selected} onBack={() => select(null)} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 bg-[#f6f4ef] text-center text-sm text-muted-foreground">
               <MessagesSquare className="size-10 text-slate-300" />
