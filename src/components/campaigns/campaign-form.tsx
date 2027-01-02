@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import type { CountryCode } from "libphonenumber-js";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -10,6 +11,7 @@ import { Loader2, Mail, MessageCircle, Play, Save } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { Field } from "@/components/common/field";
+import { CountryPicker } from "@/components/common/phone-input";
 import { SimpleSelect } from "@/components/common/simple-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +21,7 @@ import { useEmailAccounts, useTemplates, useWhatsappAccounts } from "@/hooks/use
 import { api } from "@/lib/api-client";
 import { LEAD_STATUSES, LEAD_STATUS_META } from "@/lib/constants";
 import type { LeadFilter } from "@/lib/schemas";
+import { DEFAULT_PHONE_COUNTRY } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
 const formSchema = z
@@ -54,6 +57,8 @@ export type RecipientsSource =
 export function CampaignForm({ recipients, compact, defaultName, onCreated }: { recipients: RecipientsSource; compact?: boolean; defaultName?: string; onCreated?: (id: string) => void }) {
   const router = useRouter();
   const qc = useQueryClient();
+  /** Country for typed-in WhatsApp numbers that have no +code. */
+  const [country, setCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY);
   const providedCount = recipients.kind === "ids" ? recipients.leadIds.length : recipients.kind === "resolve" ? recipients.count : 0;
 
   const form = useForm<FormValues>({
@@ -107,7 +112,11 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
       let recipientsBody: { type: "leads"; leadIds: string[] } | { type: "filter"; filter: Partial<LeadFilter> };
       if (values.recipientMode === "manual") {
         // Saves each typed address as a lead first (or matches an existing one).
-        const r = await api.post<{ leadIds: string[] }>("/api/leads/quick-add", { channel: values.channel, entries: splitEntries(values.manualEntries) });
+        const r = await api.post<{ leadIds: string[] }>("/api/leads/quick-add", {
+          channel: values.channel,
+          entries: splitEntries(values.manualEntries),
+          ...(values.channel === "WHATSAPP" ? { country } : {}),
+        });
         recipientsBody = { type: "leads", leadIds: r.leadIds };
       } else if (values.recipientMode === "provided") {
         const ids = recipients.kind === "ids" ? recipients.leadIds : recipients.kind === "resolve" ? await recipients.resolve() : [];
@@ -225,17 +234,24 @@ export function CampaignForm({ recipients, compact, defaultName, onCreated }: { 
         )}
         {recipientMode === "manual" && (
           <div className="grid gap-1.5">
+            {channel === "WHATSAPP" && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-slate-700">Default country</span>
+                <CountryPicker value={country} onChange={setCountry} label />
+                <span className="text-xs text-muted-foreground">Used for numbers typed without a +code.</span>
+              </div>
+            )}
             <Textarea
               rows={5}
               aria-label={channel === "EMAIL" ? "Email addresses" : "WhatsApp numbers"}
-              placeholder={channel === "EMAIL" ? "info@example.com\nsales@another-business.com" : "+91 98765 43210\n+1 212 555 0147"}
+              placeholder={channel === "EMAIL" ? "info@example.com\nsales@another-business.com" : "98765 43210\n+1 212 555 0147"}
               className="font-mono text-sm"
               {...register("manualEntries")}
             />
             <p className={cn("text-xs", formState.errors.manualEntries ? "text-destructive" : "text-muted-foreground")}>
               {formState.errors.manualEntries?.message ??
                 `${manualCount} ${channel === "EMAIL" ? (manualCount === 1 ? "email address" : "email addresses") : manualCount === 1 ? "number" : "numbers"} · one per line, or separated by commas. ${
-                  channel === "EMAIL" ? "" : "Include the country code. "
+                  channel === "EMAIL" ? "" : "Numbers without a +code use the default country. "
                 }Each one is saved as a lead before sending.`}
             </p>
           </div>

@@ -38,7 +38,6 @@ export function PhoneInput({
   const initial = splitPhone(value ?? "", defaultCountry);
   const [country, setCountry] = useState<CountryCode>(initial.country);
   const [national, setNational] = useState(initial.national);
-  const [open, setOpen] = useState(false);
   // The last value this field knows about (typed here or received). A different one from outside (form reset,
   // data loaded) replaces what's shown.
   const [synced, setSynced] = useState(value ?? "");
@@ -49,8 +48,7 @@ export function PhoneInput({
     setNational(next.national);
   }
 
-  const countries = phoneCountries();
-  const current = useMemo(() => countries.find((c) => c.iso === country), [countries, country]);
+  const current = useMemo(() => phoneCountries().find((c) => c.iso === country), [country]);
   const emit = (c: CountryCode, n: string) => {
     const v = joinPhone(c, n);
     setSynced(v);
@@ -61,39 +59,14 @@ export function PhoneInput({
   return (
     <div className={className}>
       <div className="flex gap-1.5">
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger
-            render={<Button type="button" variant="outline" className="h-9 shrink-0 gap-1 px-2.5 font-normal" disabled={disabled} aria-label={`Country: ${current?.name ?? country}`} />}
-          >
-            <span className="text-base leading-none">{current?.flag}</span>
-            <span className="text-sm tabular-nums">+{current?.code}</span>
-            <ChevronDown className="size-3.5 opacity-60" />
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 p-0">
-            <Command>
-              <CommandInput placeholder="Search country or code" />
-              <CommandList className="max-h-64">
-                <CommandEmpty>No country found.</CommandEmpty>
-                {countries.map((c) => (
-                  <CommandItem
-                    key={c.iso}
-                    value={`${c.name} +${c.code} ${c.code} ${c.iso}`}
-                    data-checked={c.iso === country}
-                    onSelect={() => {
-                      setCountry(c.iso);
-                      setOpen(false);
-                      emit(c.iso, national);
-                    }}
-                  >
-                    <span className="text-base leading-none">{c.flag}</span>
-                    <span className="truncate">{c.name}</span>
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">+{c.code}</span>
-                  </CommandItem>
-                ))}
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+        <CountryPicker
+          value={country}
+          disabled={disabled}
+          onChange={(c) => {
+            setCountry(c);
+            emit(c, national);
+          }}
+        />
         <Input
           id={id}
           type="tel"
@@ -123,5 +96,61 @@ export function PhoneInput({
       </div>
       {invalid && <p className="mt-1 text-xs text-rose-700">Not a valid {current?.name ?? ""} number.</p>}
     </div>
+  );
+}
+
+/** Searchable country button: flag + calling code; search by name or code. `label` shows the country name too. */
+export function CountryPicker({
+  value,
+  onChange,
+  disabled,
+  label = false,
+  className,
+}: {
+  value: CountryCode;
+  onChange: (c: CountryCode) => void;
+  disabled?: boolean;
+  label?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const countries = phoneCountries();
+  const current = countries.find((c) => c.iso === value);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button type="button" variant="outline" className={cn("h-9 shrink-0 gap-1 px-2.5 font-normal", className)} disabled={disabled} aria-label={`Country: ${current?.name ?? value}`} />
+        }
+      >
+        <span className="text-base leading-none">{current?.flag}</span>
+        {label && <span className="truncate text-sm">{current?.name}</span>}
+        <span className="text-sm tabular-nums">+{current?.code}</span>
+        <ChevronDown className="size-3.5 opacity-60" />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-0">
+        <Command>
+          <CommandInput placeholder="Search country or code" />
+          <CommandList className="max-h-64">
+            <CommandEmpty>No country found.</CommandEmpty>
+            {countries.map((c) => (
+              <CommandItem
+                key={c.iso}
+                value={`${c.name} +${c.code} ${c.code} ${c.iso}`}
+                data-checked={c.iso === value}
+                onSelect={() => {
+                  setOpen(false);
+                  onChange(c.iso);
+                }}
+              >
+                <span className="text-base leading-none">{c.flag}</span>
+                <span className="truncate">{c.name}</span>
+                <span className="ml-auto text-xs text-muted-foreground tabular-nums">+{c.code}</span>
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
