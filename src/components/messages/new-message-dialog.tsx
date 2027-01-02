@@ -1,5 +1,6 @@
 "use client";
 
+import { isPhoneOk, PhoneInput } from "@/components/common/phone-input";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -65,6 +66,7 @@ function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () =
 
   const switchChannel = (c: Channel) => {
     setChannel(c);
+    setTo(""); // a phone number isn't an email address, and the other way round
     setAccount("");
     setTemplateId("");
     setMode(c === "WHATSAPP" ? "template" : "write");
@@ -108,6 +110,7 @@ function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () =
 
   const ready =
     !!to.trim() &&
+    (channel !== "WHATSAPP" || isPhoneOk(to)) &&
     !!accountId &&
     (channel === "WHATSAPP" ? (mode === "template" ? !!templateId : !!text.trim()) : !!subject.trim() && !!html.replace(/<[^>]+>/g, "").trim());
 
@@ -135,9 +138,15 @@ function NewMessageForm({ initial, onClose }: { initial?: Channel; onClose: () =
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={channel === "WHATSAPP" ? "WhatsApp number" : "Email address"} required hint={channel === "WHATSAPP" ? "With country code, e.g. +91 98765 43210" : undefined}>
-            <Input autoFocus value={to} onChange={(e) => setTo(e.target.value)} placeholder={channel === "WHATSAPP" ? "+91 98765 43210" : "name@company.com"} inputMode={channel === "WHATSAPP" ? "tel" : "email"} />
-          </Field>
+          {channel === "WHATSAPP" ? (
+            <Field label="WhatsApp number" required hint="Pick the country, then type the number">
+              <PhoneInput value={to} onChange={setTo} />
+            </Field>
+          ) : (
+            <Field label="Email address" required>
+              <Input autoFocus type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@company.com" inputMode="email" />
+            </Field>
+          )}
           <Field label="Name" hint="Optional: used for {{name}}">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Sharma" />
           </Field>
