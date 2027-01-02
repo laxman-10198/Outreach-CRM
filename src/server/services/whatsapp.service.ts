@@ -11,6 +11,12 @@ const graph = (path: string) => `https://graph.facebook.com/${env().WHATSAPP_GRA
 // Meta error codes worth retrying later (throttling / temporary).
 const RETRYABLE_CODES = new Set([4, 80007, 130429, 131000, 131016, 131056, 133004]);
 
+/** Plain-language fixes for Meta errors people hit while setting up. */
+const HINTS: Record<number, string> = {
+  131058: "The hello_world template only works from Meta's test number. Create your own template in WhatsApp Manager, wait for approval, then click Sync templates and use it.",
+  131030: "This number isn't in the test number's allowed list. Add it in Meta → WhatsApp → API Setup, or send from your real business number.",
+};
+
 type GraphError = { error?: { message?: string; code?: number; error_subcode?: number; error_data?: { details?: string } } };
 
 async function graphFetch<T>(token: string, path: string, init?: RequestInit): Promise<T> {
@@ -22,7 +28,8 @@ async function graphFetch<T>(token: string, path: string, init?: RequestInit): P
   const json = (await res.json().catch(() => ({}))) as T & GraphError;
   if (!res.ok || json.error) {
     const e = json.error;
-    const detail = e?.error_data?.details ? ` — ${e.error_data.details}` : "";
+    const hint = e?.code ? HINTS[e.code] : undefined;
+    const detail = hint ? ` — ${hint}` : e?.error_data?.details ? ` — ${e.error_data.details}` : "";
     throw new ProviderError(
       `WhatsApp: ${e?.message ?? res.statusText}${detail}`,
       res.status >= 500 || RETRYABLE_CODES.has(e?.code ?? 0),

@@ -61,6 +61,8 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
         await finish(id, "SKIPPED", "No email address");
         return "skipped";
       }
+      // Saved now, so a skipped or failed message still shows who it was for.
+      await CampaignMessage.updateOne({ _id: id }, { $set: { to } });
       if (await Contact.exists({ normalizedEmail: to, emailOptOut: true })) {
         await finish(id, "SKIPPED", "Recipient unsubscribed from email");
         return "skipped";
@@ -111,6 +113,7 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
       await finish(id, "SKIPPED", "No valid phone number");
       return "skipped";
     }
+    await CampaignMessage.updateOne({ _id: id }, { $set: { to } });
     if (await Contact.exists({ normalizedPhone: to, whatsappOptOut: true })) {
       await finish(id, "SKIPPED", "Recipient opted out of WhatsApp");
       return "skipped";
