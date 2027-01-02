@@ -69,6 +69,9 @@ export const FEATURE_META: Record<Feature, { label: string; description: string 
 /** Pre-ticked when a Company Admin adds a new user. */
 export const DEFAULT_FEATURES: Feature[] = ["lead_search", "leads", "follow_ups"];
 
+/** Meta's sample template: it can only be sent from Meta's public test number, never from a real business number. */
+export const WA_TEST_ONLY_TEMPLATES = ["hello_world"];
+
 export const CHANNELS = ["EMAIL", "WHATSAPP"] as const;
 export type Channel = (typeof CHANNELS)[number];
 

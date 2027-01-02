@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHANNELS } from "@/lib/constants";
+import { CHANNELS, WA_TEST_ONLY_TEMPLATES } from "@/lib/constants";
 import { emailTemplateSchema } from "@/lib/schemas";
 import { authed, parseBody, parseQuery } from "@/server/lib/api";
 import { conflict } from "@/server/lib/errors";
@@ -14,7 +14,11 @@ export const GET = authed({}, async ({ req, user }) => {
   const { channel, approvedOnly } = parseQuery(req, q);
   const filter: Record<string, unknown> = { ...templateFilter(user) };
   if (channel) filter.channel = channel;
-  if (approvedOnly) filter.$or = [{ channel: "EMAIL" }, { waStatus: "APPROVED" }];
+  if (approvedOnly) {
+    filter.$or = [{ channel: "EMAIL" }, { waStatus: "APPROVED" }];
+    // Pickers for sending: hide Meta's sample template, which fails (#131058) from real business numbers.
+    filter.waName = { $nin: WA_TEST_ONLY_TEMPLATES };
+  }
   const items = await Template.find(filter).sort({ channel: 1, name: 1 }).populate("owner", "name").lean();
   return {
     items: items.map((t) => {

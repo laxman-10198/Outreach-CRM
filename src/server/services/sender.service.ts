@@ -1,3 +1,4 @@
+import { WA_TEST_ONLY_TEMPLATES } from "@/lib/constants";
 import { Campaign, CampaignMessage, Contact, EmailAccount, Lead, Template, User, WhatsappAccount } from "../models";
 import { signToken } from "../lib/crypto";
 import { env } from "../lib/env";
@@ -127,6 +128,12 @@ export async function processMessage(messageId: string): Promise<SendOutcome> {
     let chatText: string | undefined;
     if (template) {
       if (template.waStatus !== "APPROVED") throw new ProviderError(`Template "${template.name}" is not approved by Meta`, false);
+      if (WA_TEST_ONLY_TEMPLATES.includes(template.waName ?? "")) {
+        throw new ProviderError(
+          "The hello_world template only works from Meta's test number. Create your own template in WhatsApp Manager, wait for approval, then click Sync templates and use it.",
+          false,
+        );
+      }
       const params = (template.bodyParams ?? []).map((p) => render(p, vars));
       result = await sendWhatsappTemplate(String(account._id), to, { name: template.waName!, language: template.waLanguage!, bodyParams: params });
       preview = `Template: ${template.name}`;

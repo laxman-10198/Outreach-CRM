@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import type { LeadStatus, WaInboxView, WaMessageType } from "@/lib/constants";
+import { WA_TEST_ONLY_TEMPLATES, type LeadStatus, type WaInboxView, type WaMessageType } from "@/lib/constants";
 import { isAdmin, isSuperAdmin, type SessionUser } from "../lib/auth";
 import { whatsappAccountFilter } from "../lib/accounts";
 import { badRequest, forbidden, notFound } from "../lib/errors";
@@ -356,6 +356,7 @@ export async function sendFromConversation(user: SessionUser, conversationId: st
   if (input.type === "template") {
     const t = await Template.findOne({ _id: input.templateId, ...templateFilter(user) }).lean();
     if (!t || t.channel !== "WHATSAPP" || t.waStatus !== "APPROVED" || !t.waName || !t.waLanguage) throw badRequest("Pick a Meta-approved WhatsApp template");
+    if (WA_TEST_ONLY_TEMPLATES.includes(t.waName)) throw badRequest("The hello_world template only works from Meta's test number. Create your own template in WhatsApp Manager, then click Sync templates.");
     const owner = lead?.owner ? await User.findById(lead.owner).select("name").lean() : null;
     const vars = leadVars({
       lead: lead ?? { name: conv.profileName ?? "" },
