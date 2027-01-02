@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { Field } from "@/components/common/field";
+import { isPhoneOk, PhoneInput } from "@/components/common/phone-input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,10 @@ export function AddLeadDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           <DialogTitle>Add lead</DialogTitle>
           <DialogDescription>Add at least one of phone, email or website. Duplicates are detected by phone, email and website domain.</DialogDescription>
         </DialogHeader>
-        <form id="add-lead" onSubmit={form.handleSubmit((v) => create.mutate(v))} className="grid gap-3 sm:grid-cols-2" noValidate>
+        <form id="add-lead" onSubmit={form.handleSubmit((v) => {
+          if (!isPhoneOk(v.phone)) return form.setError("phone", { message: "Enter a valid phone number" });
+          create.mutate(v);
+        })} className="grid gap-3 sm:grid-cols-2" noValidate>
           <Field label="Business name" required error={err.name?.message} className="sm:col-span-2">
             <Input {...form.register("name")} />
           </Field>
@@ -50,7 +54,7 @@ export function AddLeadDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <Input {...form.register("category")} placeholder="Restaurant" />
           </Field>
           <Field label="Phone" error={err.phone?.message}>
-            <Input {...form.register("phone")} placeholder="+1 212 555 0100" />
+            <Controller control={form.control} name="phone" render={({ field }) => <PhoneInput value={field.value} onChange={field.onChange} showError={false} />} />
           </Field>
           <Field label="Email" error={err.email?.message}>
             <Input type="email" {...form.register("email")} />

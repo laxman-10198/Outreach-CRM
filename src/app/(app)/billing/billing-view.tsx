@@ -1,5 +1,6 @@
 "use client";
 
+import { isPhoneOk, PhoneInput } from "@/components/common/phone-input";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -344,13 +345,13 @@ function BillingDetailsForm({
             />
           </Field>
           <Field label="Phone (optional)" htmlFor="b-phone">
-            <Input id="b-phone" value={v.phone} onChange={set("phone")} />
+            <PhoneInput id="b-phone" value={v.phone} onChange={(phone) => setV((s) => ({ ...s, phone }))} />
           </Field>
         </div>
         <Button
           type="submit"
           className="justify-self-start"
-          disabled={save.isPending}
+          disabled={save.isPending || (v.phone !== (details.phone ?? "") && !isPhoneOk(v.phone))}
         >
           {save.isPending ? <Loader2 className="animate-spin" /> : <Save />}{" "}
           Save
@@ -1181,7 +1182,7 @@ function SettingsFields({ initial }: { initial: Settings }) {
             <Input id="s-email" type="email" {...seller("email")} />
           </Field>
           <Field label="Phone" htmlFor="s-phone">
-            <Input id="s-phone" {...seller("phone")} />
+            <PhoneInput id="s-phone" value={v.seller.phone ?? ""} onChange={(phone) => setV((s) => ({ ...s, seller: { ...s.seller, phone } }))} />
           </Field>
           <Field label="Website" htmlFor="s-web">
             <Input id="s-web" {...seller("website")} />
@@ -1190,7 +1191,7 @@ function SettingsFields({ initial }: { initial: Settings }) {
       </Panel>
 
       <div className="lg:col-span-2">
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" disabled={save.isPending || ((v.seller.phone ?? "") !== (initial.seller.phone ?? "") && !isPhoneOk(v.seller.phone))}>
           {save.isPending ? <Loader2 className="animate-spin" /> : <Save />}{" "}
           Save settings
         </Button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { isPhoneOk, PhoneInput } from "@/components/common/phone-input";
 import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -430,7 +431,7 @@ function EditContactBody({ lead, onSave, onCancel }: { lead: ContactFields; onSa
         </DialogHeader>
         <div className="grid gap-3">
           <Field label="Phone">
-            <Input value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} />
+            <PhoneInput value={v.phone} onChange={(phone) => setV((s) => ({ ...s, phone }))} />
           </Field>
           <Field label="Email">
             <Input type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
@@ -444,7 +445,7 @@ function EditContactBody({ lead, onSave, onCancel }: { lead: ContactFields; onSa
             Cancel
           </Button>
           <Button
-            disabled={saving}
+            disabled={saving || (v.phone !== (lead.phone ?? "") && !isPhoneOk(v.phone))}
             onClick={async () => {
               setSaving(true);
               await onSave(v).catch(() => {});

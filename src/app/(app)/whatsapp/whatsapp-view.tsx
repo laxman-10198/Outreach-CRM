@@ -1,7 +1,8 @@
 "use client";
 
+import { PhoneInput } from "@/components/common/phone-input";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Bot, CheckCircle2, Loader2, MessageCircle, Plus, RefreshCw, Trash2, X } from "lucide-react";
@@ -295,7 +296,11 @@ function AddNumberDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
             <Input placeholder="Sales WhatsApp" {...form.register("name")} />
           </Field>
           <Field label="Display phone" error={e.displayPhone?.message}>
-            <Input placeholder="Filled automatically" {...form.register("displayPhone")} />
+            <Controller
+              control={form.control}
+              name="displayPhone"
+              render={({ field }) => <PhoneInput value={field.value} onChange={field.onChange} placeholder="Filled automatically" />}
+            />
           </Field>
           <Field label="Phone number ID" required error={e.phoneNumberId?.message}>
             <Input {...form.register("phoneNumberId")} />
